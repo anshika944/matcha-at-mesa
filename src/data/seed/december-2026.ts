@@ -1,0 +1,223 @@
+import type { Edition } from "@/types/newsletter";
+
+/**
+ * December 2026 edition, transcribed from reference/Matcha_at_Mesa_Dec_2026.pptx.
+ * `null` marks information the deck left as a placeholder; it is never invented.
+ * This is seed data only: components read editions through src/services/editions.ts.
+ */
+export const december2026: Edition = {
+  id: "ed_2026_12",
+  slug: "december-2026",
+  month: 12,
+  year: 2026,
+  title: "Matcha at Mesa — December 2026",
+  tagline: "The monthly newsletter for Mesa's mentors",
+  intro: null,
+  status: "draft",
+  heroImage: {
+    src: "/assets/images/dec-2026-founders.png",
+    alt: "Ankit Agarwal and Varun Limaye, co-founders of Mesa School of Business",
+    credit: null,
+    width: 1080,
+    height: 297,
+  },
+  thumbnailUrl: "/assets/images/dec-2026-founders.png",
+  pdfUrl: null,
+  createdAt: "2026-12-14T00:00:00.000Z",
+  approvedAt: null,
+  publishedAt: null,
+  sections: {
+    news: {
+      featured: {
+        id: "news-funding",
+        status: "draft",
+        headline: "Mesa raises ₹110 crore to expand its programmes for the AI era",
+        summary:
+          "₹85 crore of Series A equity co-led by Dharana Capital and Elevation Capital, plus ₹25 crore of venture debt from InnoVen Capital and Alteria Capital. Reported by the press on 13 October.",
+        image: {
+          src: "/assets/images/dec-2026-founders.png",
+          alt: "Ankit Agarwal and Varun Limaye, co-founders of Mesa School of Business",
+          credit: null,
+          width: 1080,
+          height: 297,
+        },
+        source: "LinkedIn",
+        dateLabel: "13 Oct 2026",
+        url: "https://www.linkedin.com/feed/update/urn:li:activity:7515621429887905792",
+        linkLabel: "See Mesa's LinkedIn post",
+        category: "Funding",
+      },
+      items: [
+        {
+          id: "news-yourstory",
+          status: "draft",
+          headline: "Funds go to AI first curriculum",
+          summary: null,
+          image: null,
+          source: "YourStory",
+          dateLabel: "Oct 2026",
+          url: "https://yourstory.com/2026/10/mesa-school-of-business-raises-rs-110-crore-co-led-dharana-capital-elevation-capital",
+          linkLabel: null,
+          category: null,
+        },
+        {
+          id: "news-inc42",
+          status: "draft",
+          headline: "Valued at ₹385 crore post money",
+          summary: null,
+          image: null,
+          source: "Inc42",
+          dateLabel: "Oct 2026",
+          url: "https://inc42.com/?p=575706",
+          linkLabel: null,
+          category: null,
+        },
+        {
+          id: "news-dealstreetasia",
+          status: "draft",
+          headline: "Series A of about $11.6 million",
+          summary: null,
+          image: null,
+          source: "DealStreetAsia",
+          dateLabel: "Oct 2026",
+          url: "https://www.dealstreetasia.com/?p=497938",
+          linkLabel: null,
+          category: null,
+        },
+      ],
+    },
+    inside: {
+      featured: {
+        id: "inside-dubai",
+        status: "draft",
+        category: "International",
+        icon: "plane",
+        title: "C4 students head to Dubai for the first international BSLs",
+        description: "This opens the international careers track, after the team met startups in Dubai.",
+        image: {
+          src: "/assets/images/dec-2026-dubai-bsl.png",
+          alt: "Three C4 students taking a selfie on their way to Dubai",
+          credit: null,
+        },
+        url: null,
+        dateLabel: null,
+      },
+      updates: [
+        {
+          id: "inside-pgp-ascend",
+          status: "draft",
+          category: "Programmes",
+          icon: "graduation-cap",
+          title: "PGP Ascend launches online",
+          description: "12 month PGP, first cohort in March 2027",
+          image: null,
+          url: null,
+          dateLabel: null,
+        },
+        {
+          id: "inside-valuation",
+          status: "draft",
+          category: "Valuation",
+          icon: "trending-up",
+          title: "Valued at ₹385 crore post money",
+          description: "Following the ₹110 crore raise. Source: Inc42, Oct 2026.",
+          image: null,
+          url: "https://inc42.com/?p=575706",
+          dateLabel: "Oct 2026",
+        },
+        {
+          id: "inside-demo-day",
+          status: "draft",
+          category: "Events",
+          icon: "calendar-days",
+          title: "Demo Day at Elevation Capital",
+          description: "Top 10 of 50 pitchers reached the finals",
+          image: null,
+          url: null,
+          dateLabel: null,
+        },
+      ],
+      stats: [
+        { value: "50+", label: "Student startups at MSL" },
+        { value: "₹25 Cr+", label: "Funding and grants raised" },
+        { value: "₹50 Cr+", label: "Annual revenue run rate" },
+      ],
+      gallery: [],
+    },
+    students: {
+      heading: "From the PG cohort",
+      students: [
+        {
+          id: "student-vishrut-ashish",
+          status: "draft",
+          name: "Vishrut Ashish",
+          cohort: "PG cohort",
+          photo: {
+            src: "/assets/images/dec-2026-vishrut-ashish.png",
+            alt: "Portrait of Vishrut Ashish",
+            credit: null,
+          },
+          summary:
+            "Founder-operator and AI first growth builder across agency, D2C and consulting. Builds 0 to 1 funnels, conversion systems and automation led marketing.",
+          stats: [
+            { value: "$700K+", label: "Organic revenue driven" },
+            { value: "₹1L+", label: "D2C revenue in 8 weeks" },
+            { value: "40%", label: "Repeat rate from AI work" },
+          ],
+          highlights: [
+            "Scaled inbound leads 3x and conversion by 24% at Sortify",
+            "Built an n8n lead qualification and outreach system",
+          ],
+          mentorWhoHelped: null,
+          portfolioUrl: "https://pathways.mesaschool.co.in/pocket-fm/ai-generalist/6957b04af350f67432309268?token=JehY5L1l9v",
+          portfolioLabel: "See Vishrut's portfolio",
+          projects: [
+            {
+              id: "project-lead-qualification",
+              platform: "N8N",
+              title: "Automated lead qualification and outreach system",
+              description:
+                "An n8n-based lead qualification and outreach system that scrapes, cleans, and scores large datasets using AI to identify high-quality leads. It generates personalized email drafts, reducing manual effort while improving lead quality.",
+              dateLabel: null,
+              tags: ["automation", "lead generation", "AI", "n8n"],
+              url: "https://www.loom.com/share/0ff376069cb8457a99e98b323c490e54",
+              linkLabel: "View",
+            },
+            {
+              id: "project-push-notifications",
+              platform: "N8N",
+              title: "AI-powered push notifications for consumer apps",
+              description:
+                "An AI-powered n8n workflow that converts real-time regional trends into culturally relevant push notifications for consumer apps. It automates trend discovery, copy generation and timing, delivering personalized messages at scale.",
+              dateLabel: "12 October 2025",
+              tags: ["automation", "n8n", "LLM", "marketing"],
+              url: "https://www.loom.com/share/e59a04e258f143519e03da1818445f6d",
+              linkLabel: "View",
+            },
+          ],
+        },
+      ],
+    },
+    mentors: {
+      mentors: [
+        {
+          id: "mentor-vinay-sharma",
+          status: "draft",
+          name: "Vinay Sharma",
+          role: null,
+          organisation: "Porter",
+          mentorSince: null,
+          photo: null,
+          quote: null,
+          contributions: [
+            { label: "Takes", value: "1:1 sessions with students" },
+            { label: "Conducts", value: "Data classes at Mesa" },
+          ],
+          studentFeedback: [null, null],
+          sessionsConducted: null,
+          linkedinUrl: null,
+        },
+      ],
+    },
+  },
+};

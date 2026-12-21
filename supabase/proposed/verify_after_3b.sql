@@ -1,0 +1,10 @@
+-- READ-ONLY. Run right after migration 3b (which requires 3a). Every row must show ok = true.
+select 'six 3b triggers present' as check, (select count(*) from pg_trigger where not tgisinternal and tgname in ('stories_lock','stories_bump_ins','stories_bump_del','stories_bump_upd','sections_bump','editions_content_edit')) = 6 as ok
+union all select 'editions_guard trigger still present', exists (select 1 from pg_trigger where tgname='editions_guard' and not tgisinternal)
+union all select 'publish gate is the new one (mentions has_valid_edition_approval)', (select prosrc like '%has_valid_edition_approval%' from pg_proc where pronamespace='public'::regnamespace and proname='guard_edition_status')
+union all select 'rollback function exists and anon cannot run it', exists (select 1 from pg_proc where pronamespace='public'::regnamespace and proname='rollback_published_edition') and not exists (select 1 from pg_proc where pronamespace='public'::regnamespace and proname='rollback_published_edition' and has_function_privilege('anon', oid, 'execute'))
+union all select 'bump_edition is NOT callable by anon/authenticated', not exists (select 1 from pg_proc where pronamespace='public'::regnamespace and proname='bump_edition' and (has_function_privilege('anon', oid, 'execute') or has_function_privilege('authenticated', oid, 'execute')))
+union all select 'authenticated can run rollback (admin check is inside)', exists (select 1 from pg_proc where pronamespace='public'::regnamespace and proname='rollback_published_edition' and has_function_privilege('authenticated', oid, 'execute'))
+union all select 'December still draft with 10 stories (migration did not touch it)', (select e.status = 'draft' and (select count(*) from public.newsletter_stories s where s.edition_id = e.id) = 10 from public.newsletter_editions e where e.slug='december-2026')
+union all select 'no edition changed version as a side effect', not exists (select 1 from public.newsletter_editions where content_version <> 1);
+-- Then: node scripts/verify-december-readonly.mjs 304ab5484aaf853a

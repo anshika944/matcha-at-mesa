@@ -1,0 +1,47 @@
+{
+  "name": "matcha-at-mesa",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:digest": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"src/lib/slack/digest/__tests__/*.test.mjs\"",
+    "test:app": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"src/lib/slack/ingest/__tests__/*.test.mjs\" \"src/lib/ai/__tests__/*.test.mjs\" \"src/lib/workflow/__tests__/*.test.mjs\" \"src/lib/cron/__tests__/*.test.mjs\" \"src/lib/admin/__tests__/*.test.mjs\"",
+    "test": "npm run test:digest && npm run test:app && npm run test:db && npm run test:e2e",
+    "check:config": "node scripts/check-config.mjs",
+    "test:browser": "node scripts/browser-test.mjs",
+    "ingest:dry-run": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/ingest-dry-run.mjs",
+    "test:db": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"src/lib/db-testing/__tests__/*.test.mjs\"",
+    "test:e2e": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"src/lib/pipeline/__tests__/*.test.mjs\"",
+    "test:cron": "node scripts/cron-test.mjs"
+  },
+  "dependencies": {
+    "@radix-ui/react-slot": "^1.5.3",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "framer-motion": "^15.0.2",
+    "lucide-react": "^1.91.0",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.1",
+    "playwright-core": "^1.66.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.3"
+  }
+}

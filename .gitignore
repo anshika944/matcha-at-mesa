@@ -1,0 +1,26 @@
+node_modules
+.next
+out
+.env*.local
+.env
+*.tsbuildinfo
+next-env.d.ts
+ingest-report.json
+.next-local-test
+
+# --- added before first commit ---
+.env.*
+!.env.example
+.vercel
+*.log
+.DS_Store
+*.pem
+*.key
+.pglite
+coverage
+playwright-report
+test-results
+.tmp-check
+
+# Excluded from the initial commit for now (remove this line to track it)
+reference/Matcha_at_Mesa_Dec_2026.pptx

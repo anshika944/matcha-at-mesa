@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+@theme {
+  --color-deep-teal: #0b2e2a;
+  --color-deep-forest: #11403b;
+  --color-midnight: #112121;
+  --color-mint: #e4f3e7;
+  --color-tangerine-glow: #f6af65;
+  --color-tangerine: #cb853c;
+  --color-bright-green: #6ed190;
+  --color-green: #43af68;
+  --color-muted-teal: #466a64;
+  --color-border-mint: #cfe0d5;
+
+  --font-display: "New York", var(--font-newsreader), ui-serif, Georgia, serif;
+  --font-sans: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+}
+
+html {
+  font-size: 87.5%;
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: var(--color-deep-teal);
+  color: var(--color-midnight);
+  -webkit-font-smoothing: antialiased;
+}
+
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.page-enter { animation: page-in 0.45s ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter { animation: none; }
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* Print / "Save as PDF" fallback */
+@media print {
+  .no-print { display: none !important; }
+  body { background: white; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  section { break-inside: avoid-page; }
+  /* scroll-reveal animations must not hide content in the PDF */
+  [style*="opacity"] { opacity: 1 !important; transform: none !important; }
+}
