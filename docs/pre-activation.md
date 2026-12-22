@@ -192,3 +192,16 @@ Next 16 App Router, server actions, route handlers and `proxy.ts` all run on Ver
 - **Roles and Slack mapping are unchanged** (`--role`, `--slack`).
 - **Not enforced in the database.** A CHECK on `admin_users.email` would be a migration and is deliberately NOT included; proposed only as optional hardening, needing approval.
 - **No dashboard "invite" screen exists.** Invitations are the CLI script only. The "existing Full Admin invites" rule is therefore satisfied by the owner running the script; building an in-dashboard invite action would be a separate, approved feature.
+
+## 15. Notifications Phase 1 (local only, 2026-12-21)
+
+Owner decisions: notifications and all testing use the existing `#newsletter-pg` (C0CN3CL9Y1Z) only; no separate workspace or sandbox channel; `#general_mesa_squad` (C04RK5MMX18) stays strictly read-only; production and staging data stay isolated; sample content is clearly labelled and cannot contaminate the real January 2027 newsletter. Built and tested locally against PGlite and a fake Slack; **nothing applied, nothing sent, no flags on, no Slack permission or token changed.** Full details: `docs/notifications-phase1.md`. Proposed migration 3d (with verify, preflight and rollback files) is in `supabase/proposed/` and needs separate approval, after 3a and 3b.
+
+## 16. Notifications Phase 2 — clarification replies and proposal-first revisions (local only, 2026-12-22)
+
+Built and tested locally against PGlite, a recording fake Slack and the mock AI. **Nothing applied, nothing sent, no flags on, no Slack permission or token changed, no routine resumed, nothing deployed or committed.** Proposed migration 3e (with preflight, verify and rollback files) is in `supabase/proposed/` and must be applied **after** 3a, 3b and 3d, each with separate approval. Reply reading and regeneration have no route, cron or flag: they are library code only. Full details: `docs/clarifications-phase2.md`.
+
+A bug in the still-unapplied 3d was found and fixed during this phase (its sample/environment guard triggers were not `SECURITY DEFINER`, so a dashboard admin inserting an edition would have been refused). Anyone who reviewed the earlier 3d file should re-read it; its hash changed.
+
+## 17. Phase 3 — dashboard and revision review (local only)
+See `docs/dashboard-phase3.md`. Before activation: re-review the edited 3d (settings guard now covers `request_channel_id` and `approval_channel_id`) and 3e (audit table, `revision_is_current`). Apply order is unchanged and each step needs separate approval: 3a → 3b → (3c) → 3d → 3e. Nothing from Phase 3 was applied.

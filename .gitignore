@@ -24,3 +24,4 @@ test-results
 
 # Excluded from the initial commit for now (remove this line to track it)
 reference/Matcha_at_Mesa_Dec_2026.pptx
+.next-local-test-p3

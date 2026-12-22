@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Eye } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { requireAdmin } from "@/lib/admin/auth";
@@ -8,14 +7,22 @@ import { SECTIONS } from "@/lib/newsletter/sections";
 import { flags } from "@/lib/flags";
 import { approvalState, canApprove, PROTECTED_EDITION_SLUGS } from "@/lib/workflow/editorial";
 import { loadBundle, toActor } from "@/lib/workflow/service";
+import { EditionNav } from "@/components/admin/edition-nav";
+import { OverviewCards } from "@/components/admin/overview-cards";
+import { loadOverview } from "@/lib/workflow/revisions";
 import { createStoryAction, syncFromSlackAction, editionDecisionAction, publishAction, rollbackAction, updateRequestAction } from "@/app/admin/editions/actions";
 
 export const dynamic = "force-dynamic";
 
 const STATUS: Record<string, string> = { draft: "Draft", awaiting_review: "Awaiting review", changes_requested: "Changes requested", approved: "Approved", rejected: "Rejected", published: "Published" };
+const ORIGIN: Record<string, string> = { ai_generated: "original AI draft", admin_edited: "edited by an admin", admin_created: "written by an admin", imported: "imported" };
+function sourceLabel(srcs: Record<string, unknown>[] | undefined, type: string | null) {
+  const n = srcs?.length ?? 0; const first = srcs?.[0]?.source_platform as string | undefined;
+  return n ? `${n} ${first ?? "source"}${n > 1 ? " sources" : " source"}${srcs!.some((x) => x.verified_at) ? " (verified)" : " (unverified)"}` : type ?? "none recorded";
+}
 const field = "w-full rounded-xl border border-border-mint bg-white px-3 py-2 text-sm text-deep-teal";
 
-export default async function EditionAdminPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ section?: string; msg?: string; error?: string }> }) {
+export default async function EditionAdminPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ section?: string; q?: string; status?: string; msg?: string; error?: string }> }) {
   const { sb, admin } = await requireAdmin();
   const { slug } = await params;
   const q = await searchParams;
@@ -25,7 +32,11 @@ export default async function EditionAdminPage({ params, searchParams }: { param
   const protectedEdition = PROTECTED_EDITION_SLUGS.includes(b.edition.slug);
   const secKey = (id: string) => b.sections.find((s) => s.id === id)?.section_key;
   const filter = SECTIONS.some((s) => s.key === q.section) ? q.section : undefined;
-  const stories = b.stories.filter((s) => !filter || secKey(s.section_id) === filter);
+  const needle = (q.q ?? "").trim().toLowerCase().slice(0, 80);
+  const statusFilter = Object.keys(STATUS).includes(q.status ?? "") ? q.status : undefined;
+  const stories = b.stories.filter((s) => !s.deleted_at && (!filter || secKey(s.section_id) === filter) && (!statusFilter || s.editorial_status === statusFilter) && (!needle || s.headline.toLowerCase().includes(needle)));
+  const overview = await loadOverview(sb, b.edition.id, b.stories, b.sections, b.requests);
+  const open = (sec?: string) => { const p = new URLSearchParams(); if (sec) p.set("section", sec); if (needle) p.set("q", needle); if (statusFilter) p.set("status", statusFilter); const t = p.toString(); return t ? `/admin/editions/${slug}?${t}` : `/admin/editions/${slug}`; };
   const now = new Date();
   const edApprovals = b.approvals.filter((a) => a.edition_id === b.edition.id && a.story_id === null);
   const approver = canApprove(toActor(admin));
@@ -34,23 +45,24 @@ export default async function EditionAdminPage({ params, searchParams }: { param
 
   return (
     <main className="mx-auto max-w-[86rem] px-5 py-10 sm:px-8">
-      <Link href="/admin" className="text-sm text-muted-teal underline underline-offset-2">← All editions</Link>
-      <div className="mt-3 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-4xl text-deep-teal">{b.edition.title}</h1>
-          <p className="mt-1 text-sm text-muted-teal">Status: <strong>{b.edition.status.replace(/_/g, " ")}</strong> · content fingerprint {b.hash.slice(0, 10)}</p>
-        </div>
-        <Button asChild size="sm" variant="outlineLight"><Link href={`/admin/preview/${slug}`}><Eye /> Draft preview</Link></Button>
-      </div>
+      <EditionNav slug={slug} title={b.edition.title} status={b.edition.status} year={(b.edition as { year?: number }).year ?? 0} active="stories" counts={{ openRequests: overview.openRequests, pendingProposals: overview.pendingProposals }} />
+      <p className="mt-2 text-xs text-muted-teal">Content fingerprint {b.hash.slice(0, 10)}</p>
+      <OverviewCards o={overview} slug={slug} />
 
       {q.msg && <p role="status" className="mt-5 rounded-2xl bg-white p-4 text-sm text-deep-teal ring-1 ring-bright-green">{q.msg}</p>}
       {q.error && <p role="alert" className="mt-5 rounded-2xl border border-tangerine bg-white p-4 text-sm text-deep-teal">{q.error}</p>}
       {protectedEdition && <p className="mt-5 rounded-2xl border border-border-mint bg-white p-4 text-sm text-muted-teal">This is the protected seed edition. It is read-only here: no editing, approval, publishing or rollback.</p>}
 
       <div className="mt-6 flex flex-wrap gap-2" aria-label="Section filter">
-        <Button asChild size="sm" variant={filter ? "outlineLight" : "primary"}><Link href={base}>All sections</Link></Button>
-        {SECTIONS.map((s) => <Button key={s.key} asChild size="sm" variant={filter === s.key ? "primary" : "outlineLight"}><Link href={`${base}?section=${s.key}`}>{s.title}</Link></Button>)}
+        <Button asChild size="sm" variant={filter ? "outlineLight" : "primary"}><Link href={open()}>All sections</Link></Button>
+        {SECTIONS.map((s2) => <Button key={s2.key} asChild size="sm" variant={filter === s2.key ? "primary" : "outlineLight"}><Link href={open(s2.key)}>{s2.title}</Link></Button>)}
       </div>
+      <form method="get" className="mt-3 flex flex-wrap items-center gap-2" role="search" aria-label="Search stories">
+        {filter && <input type="hidden" name="section" value={filter} />}
+        <input name="q" defaultValue={needle} placeholder="Search headlines" className={`${field} max-w-xs`} aria-label="Search headlines" />
+        <select name="status" defaultValue={statusFilter ?? ""} className={`${field} max-w-[14rem]`} aria-label="Filter by status"><option value="">Any status</option>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <Button type="submit" size="sm" variant="outlineLight">Apply</Button>
+      </form>
 
       <h2 className="mt-8 font-display text-2xl text-deep-teal">Stories ({stories.length})</h2>
       <ul className="mt-3 grid gap-3">
@@ -61,7 +73,7 @@ export default async function EditionAdminPage({ params, searchParams }: { param
             <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white p-4 ring-1 ring-border-mint">
               <div className="min-w-0">
                 <p className="truncate font-medium text-deep-teal">{s.headline}</p>
-                <p className="text-xs text-muted-teal">{SECTIONS.find((x) => x.key === secKey(s.section_id))?.title} · {s.content_origin.replace(/_/g, " ")}{s.ai_confidence != null ? ` · AI confidence ${Math.round(s.ai_confidence * 100)}%` : ""}</p>
+                <p className="text-xs text-muted-teal">{SECTIONS.find((x) => x.key === secKey(s.section_id))?.title} · {ORIGIN[s.content_origin] ?? s.content_origin.replace(/_/g, " ")} · source: {sourceLabel(b.sourcesByStory[s.id], s.source_type)}{s.ai_confidence != null ? ` · AI confidence ${Math.round(s.ai_confidence * 100)}%` : ""}</p>
               </div>
               <div className="flex items-center gap-2">
                 {miss > 0 && <Badge variant="tangerine">{miss} missing</Badge>}

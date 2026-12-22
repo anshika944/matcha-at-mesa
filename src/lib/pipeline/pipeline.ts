@@ -9,6 +9,7 @@ import { toDigestRows } from "../slack/ingest/db-rows.ts";
 import { parseDigestThread, sourceKey } from "../slack/digest/parse-digest.ts";
 import type { ParsedItem, ParseOptions } from "../slack/digest/parse-digest.ts";
 import { extractDecisions, type ThreadMsg } from "../slack/approvals/decisions.ts";
+import { buildMissingInfoMessage, type RequestLine } from "../notify/messages.ts";
 import { detectDuplicates, processItem, type ItemInput, type ProcessedItem, type Provider, type SectionKey, type SourceInput } from "../ai/newsletter-ai.ts";
 
 export type IngestPayload = ReturnType<typeof buildIngestPayload>;
@@ -19,6 +20,10 @@ export interface PipelineStore {
   ingest(p: IngestPayload): Promise<{ status: "stored" | "duplicate_digest" | "duplicate_source" }>;
   createDrafts(p: { digest_id: string; drafts: DraftPayload[] }): Promise<{ edition_id: string; slug: string; created: number; skipped: number }>;
   openDigests(): Promise<{ digest_id: string; root_ts: string }[]>;
+  /** Optional (needs migration 3d). Creates one request per story that needs information; returns those not yet announced. */
+  ensureRequests?(digestId: string): Promise<(RequestLine & { request_id: string })[]>;
+  /** Optional (needs migration 3d). Queues ONE message row. Nothing is sent to Slack by this call. */
+  enqueueOutbox?(p: { kind: "missing_info_request"; digest_id: string; dedupe_key: string; body: string; request_ids: string[] }): Promise<{ status: "queued" | "duplicate" }>;
   applyDecision(a: { channel: string; threadTs: string; messageTs: string; user: string; decision: string; comment: string; messageAt: string }): Promise<{ result: "applied" | "ignored"; reason?: string }>;
 }
 
@@ -64,10 +69,13 @@ export function toDraftPayload(input: ItemInput, p: ProcessedItem, duplicateOf: 
 
 export type PipelineReport = {
   dryRun: boolean; ingest: IngestReport; ai?: { provider: string; usage?: unknown };
-  digests: { digestId: string; ingest: string; drafts?: { created: number; skipped: number; slug: string }; outcomes: Record<string, number>; error?: string }[];
+  digests: { digestId: string; ingest: string; drafts?: { created: number; skipped: number; slug: string }; outcomes: Record<string, number>; error?: string;
+             notify?: { requests: number; queued: boolean; error?: string } }[];
 };
 
-export async function runPipeline(o: { reader: ReaderLike; store: PipelineStore; provider: Provider; dryRun: boolean; now?: () => Date; parseOptions?: ParseOptions }): Promise<PipelineReport> {
+export async function runPipeline(o: { reader: ReaderLike; store: PipelineStore; provider: Provider; dryRun: boolean; now?: () => Date; parseOptions?: ParseOptions;
+  /** When set (and the store supports it), missing-information requests are created and ONE message per digest is QUEUED. Nothing is posted. */
+  notifications?: { dashboardBase?: string | null; repliesEnabled?: boolean } }): Promise<PipelineReport> {
   const [knownDigestIds, knownSourceKeys] = await Promise.all([o.store.knownDigestIds(), o.store.knownSourceKeys()]);
   const { report, accepted } = await ingestDigests({ reader: o.reader, parser: { parseDigestThread, sourceKey }, knownDigestIds, knownSourceKeys, now: o.now, parseOptions: o.parseOptions });
   const out: PipelineReport = { dryRun: o.dryRun, ingest: report, digests: [] };
@@ -91,7 +99,21 @@ export async function runPipeline(o: { reader: ReaderLike; store: PipelineStore;
       const res = await o.store.createDrafts({ digest_id: digestId, drafts });
       const outcomes: Record<string, number> = {};
       for (const x of drafts) outcomes[x.outcome] = (outcomes[x.outcome] ?? 0) + 1;
-      out.digests.push({ digestId, ingest: ing.status, drafts: { created: res.created, skipped: res.skipped, slug: res.slug }, outcomes });
+      const row: PipelineReport["digests"][number] = { digestId, ingest: ing.status, drafts: { created: res.created, skipped: res.skipped, slug: res.slug }, outcomes };
+      if (o.notifications && o.store.ensureRequests && o.store.enqueueOutbox) {
+        // Queueing is best-effort and separate from drafting: a failure here never undoes or fails the drafts.
+        try {
+          const reqs = await o.store.ensureRequests(digestId);
+          row.notify = { requests: reqs.length, queued: false };
+          if (reqs.length) {
+            const base = o.notifications.dashboardBase?.replace(/\/+$/, "");
+            const m = buildMissingInfoMessage({ digestId, requests: reqs, dashboardUrl: base ? `${base}/admin/editions/${res.slug}` : null, repliesEnabled: o.notifications.repliesEnabled });
+            const q = await o.store.enqueueOutbox({ kind: "missing_info_request", digest_id: digestId, dedupe_key: m.dedupeKey, body: m.body, request_ids: reqs.map((r) => r.request_id) });
+            row.notify.queued = q.status === "queued";
+          }
+        } catch (e) { row.notify = { requests: row.notify?.requests ?? 0, queued: false, error: (e instanceof Error ? e.message : "unknown").slice(0, 120) }; }
+      }
+      out.digests.push(row);
     } catch (e) {
       // Only a short, non-private message: never source text.
       out.digests.push({ digestId, ingest: "failed", outcomes: {}, error: (e instanceof Error ? e.message : "unknown").slice(0, 160) });

@@ -153,7 +153,7 @@ test("published and archived editions cannot be edited", () => {
 
 // ── feature flags ──
 test("every integration flag is off by default and only '1'/'true' turns it on", () => {
-  assert.deepEqual([flags.slackIngest({}), flags.dbIngest({}), flags.approvals({}), flags.publishing({}), flags.aiProvider({})], [false, false, false, false, "mock"]);
+  assert.deepEqual([flags.slackIngest({}), flags.dbIngest({}), flags.approvals({}), flags.publishing({}), flags.notifyQueue({}), flags.clarifyReplies({}), flags.aiProvider({})], [false, false, false, false, false, false, "mock"]);
   assert.equal(flags.publishing({ FEATURE_PUBLISHING: "1" }), true);
   assert.equal(flags.publishing({ FEATURE_PUBLISHING: "yes" }), false);
   assert.equal(flags.aiProvider({ AI_PROVIDER: "anthropic" }), "anthropic");

@@ -21,7 +21,7 @@ function verify(t) {
   return pl.exp * 1000 > Date.now() ? pl : null;
 }
 
-const db = await freshDb(["m1", "m2", "p3a", "p3b"]);
+const db = await freshDb((process.env.LOCAL_BACKEND_MIGRATIONS ?? "m1,m2,p3a,p3b").split(","));
 const users = new Map();       // email -> { id, password }
 const refresh = new Map();     // refresh token -> user id
 let queue = Promise.resolve();
@@ -94,7 +94,11 @@ async function run(req, url, body, claims) {
     if (path.startsWith("rpc/")) {
       const fn = ident(path.slice(4));
       const args = body && typeof body === "object" ? Object.entries(body) : [];
-      const params = args.map(([, v]) => (v !== null && typeof v === "object" ? JSON.stringify(v) : v));
+      // text[] parameters need a Postgres array literal; jsonb parameters stay JSON. Look the declared type up instead of guessing.
+      const types = (await tx.query("select p.proargnames n, p.proargtypes::oid[]::int[] t from pg_proc p join pg_namespace s on s.oid=p.pronamespace where s.nspname='public' and p.proname=$1 limit 1", [path.slice(4)])).rows[0];
+      const isArr = (k) => { const i = types?.n?.indexOf(k) ?? -1; return i >= 0 && [1009, 1015, 2951].includes(types.t[i]); };
+      const lit = (a) => "{" + a.map((x) => '"' + String(x).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"').join(",") + "}";
+      const params = args.map(([k, v]) => (Array.isArray(v) && isArr(k) ? lit(v) : v !== null && typeof v === "object" ? JSON.stringify(v) : v));
       const named = args.map(([k], i) => `${ident(k)} := $${i + 1}`).join(", ");
       const r = await tx.query(`select to_json(public.${fn}(${named})) as r`, params).catch(async (e) => {
         if (/void|to_json/.test(String(e.message))) { return tx.query(`select public.${fn}(${named})`, params).then(() => ({ rows: [{ r: null }] })); }

@@ -26,6 +26,13 @@ export function createSupabaseStore(sb: SupabaseClient): PipelineStore {
     async createDrafts(p) {
       return unwrap(await sb.rpc("create_drafts", { p }), "create_drafts") as { edition_id: string; slug: string; created: number; skipped: number };
     },
+    async ensureRequests(digestId) {
+      return unwrap(await sb.rpc("ensure_requests", { p_digest_id: digestId }), "ensure_requests") as { request_id: string; ref: string; section_key: string; fields: string[] }[];
+    },
+    async enqueueOutbox(p) {
+      const r = unwrap(await sb.rpc("enqueue_outbox", { p }), "enqueue_outbox") as { status: "queued" | "duplicate" };
+      return { status: r.status };
+    },
     async openDigests() {
       const rows = unwrap(await sb.from("slack_digests").select("digest_id, root_ts, newsletter_editions(status)").eq("ingest_status", "drafted"), "open digests") as unknown as { digest_id: string; root_ts: string; newsletter_editions: { status: string } | null }[];
       return rows.filter((r) => r.newsletter_editions && REVIEW_STATES.includes(r.newsletter_editions.status)).map((r) => ({ digest_id: r.digest_id, root_ts: r.root_ts }));

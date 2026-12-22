@@ -20,7 +20,7 @@ Nothing here is deployed, published, applied to the live database, or sent to Sl
 | Ingestion to Supabase | **Awaiting approval** (migration 3a) | `persist.ts` and `db-rows.ts` exist behind `DB_INGEST_ENABLED=0`. Row mapping is unit-tested; **inserts are untested** (no database). |
 | AI processing | Implemented with a **mock** provider | Anthropic provider written, unit-tested with a fake `fetch`, never called. **Awaiting credentials** (`ANTHROPIC_API_KEY`) and a spending limit. |
 | Newsletter story creation from AI drafts | **Not implemented** | The AI output is not yet written into `newsletter_stories`. See section 6. |
-| Missing-content workflow | Implemented (tracking only) | Create, record response, resolve. Slack posting not implemented; the message is only drafted. Needs migration 3a for new columns. |
+| Missing-content workflow | Implemented (tracking only) | Create, record response, resolve. Slack posting is not wired: the message is only drafted (a queue and a fake-Slack-tested poster exist locally, see `docs/notifications-phase1.md`). Clarification replies and proposal-first revisions exist as tested library code and a proposed migration 3e (`docs/clarifications-phase2.md`); no entry point, nothing applied. Needs migration 3a for new columns. |
 | Admin dashboard | Implemented, built, **not exercised in a browser or against the DB** | Edition page, filters, story editor, sources, clearance, requests, approvals, publish. |
 | Approval service | Implemented (pure rules unit-tested) | Dashboard path only. No Slack approvals. Needs 3a. Off by default (`FEATURE_APPROVALS`). |
 | Publishing and rollback | Implemented, **untested against a DB**, off by default | Needs 3a and 3b. `FEATURE_PUBLISHING`. |

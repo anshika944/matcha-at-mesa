@@ -31,7 +31,9 @@ function reader() {
 
 export async function runIngestion(): Promise<PipelineReport> {
   const write = flags.dbIngest();
-  return runPipeline({ reader: reader(), store: write ? createSupabaseStore(createSupabaseServiceClient()) : dryStore, provider: providerFromEnv(), dryRun: !write });
+  return runPipeline({ reader: reader(), store: write ? createSupabaseStore(createSupabaseServiceClient()) : dryStore, provider: providerFromEnv(), dryRun: !write,
+    // Queues rows only (needs migration 3d). Nothing is posted: no code path here builds a Slack poster.
+    notifications: write && flags.notifyQueue() ? { dashboardBase: process.env.NEXT_PUBLIC_SITE_URL ?? null, repliesEnabled: flags.clarifyReplies() } : undefined });
 }
 
 export async function runDecisionSync(): Promise<DecisionSyncReport> {

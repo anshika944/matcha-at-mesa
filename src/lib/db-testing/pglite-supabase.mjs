@@ -72,7 +72,38 @@ export function pgliteStore(db) {
     async knownSourceKeys() { return new Map((await q("select s.source_key, d.digest_id from public.digest_item_sources s join public.digest_items i on i.id=s.item_id join public.slack_digests d on d.id=i.digest_row_id where d.ingest_status='drafted'")).map((r) => [r.source_key, r.digest_id])); },
     async ingest(p) { return { status: ok(await sb.rpc("ingest_digest", { p }), "ingest_digest").status }; },
     async createDrafts(p) { return ok(await sb.rpc("create_drafts", { p }), "create_drafts"); },
+    async ensureRequests(digestId) { return ok(await sb.rpc("ensure_requests", { p_digest_id: digestId }), "ensure_requests"); },
+    async enqueueOutbox(p) { return ok(await sb.rpc("enqueue_outbox", { p }), "enqueue_outbox"); },
     async openDigests() { return q("select d.digest_id, d.root_ts from public.slack_digests d join public.newsletter_editions e on e.id=d.edition_id where d.ingest_status='drafted' and e.status in ('draft','draft_generated','content_ready','awaiting_admin_approval','changes_requested','approved')"); },
     async applyDecision(a) { return ok(await sb.rpc("apply_slack_decision", { p_channel: a.channel, p_thread_ts: a.threadTs, p_message_ts: a.messageTs, p_user: a.user, p_decision: a.decision, p_comment: a.comment, p_message_at: a.messageAt }), "apply_slack_decision"); },
+  };
+}
+
+/** Outbox store over PGlite (as service_role), calling the same RPCs a real store would. */
+export function pgliteOutboxStore(db, { now } = {}) {
+  const sb = pgliteSupabase(db, { role: "service_role" });
+  const ok = (r, what) => { if (r.error) throw new Error(`${what}: ${r.error.message}`); return r.data; };
+  const q = async (sql) => { await db.exec("set role service_role"); try { return (await db.query(sql)).rows; } finally { await db.exec("reset role"); } };
+  return {
+    async peekQueued() { return q("select id, kind, digest_id, channel_id, thread_ts, body, attempts from public.slack_outbox where status='queued' order by created_at"); },
+    async claim(limit) { return ok(await sb.rpc("claim_outbox", { p_limit: limit, ...(now ? { p_now: now() } : {}) }), "claim_outbox"); },
+    async markSent(id, ts) { ok(await sb.rpc("mark_outbox_sent", { p_id: id, p_slack_ts: ts }), "mark_outbox_sent"); },
+    async markFailed(id, code, retry, retryAfterSeconds = 60) { ok(await sb.rpc("mark_outbox_failed", { p_id: id, p_code: code, p_retry: retry, p_retry_after_seconds: retryAfterSeconds, ...(now ? { p_now: now() } : {}) }), "mark_outbox_failed"); },
+  };
+}
+
+/** Clarification + regeneration stores over PGlite (as service_role), calling the same RPCs a real store would. */
+export function pgliteClarifyStore(db, { now } = {}) {
+  const sb = pgliteSupabase(db, { role: "service_role" });
+  const ok = (r, what) => { if (r.error) throw new Error(`${what}: ${r.error.message}`); return r.data; };
+  const q = async (sql) => { await db.exec("set role service_role"); try { return (await db.query(sql)).rows; } finally { await db.exec("reset role"); } };
+  return {
+    async openThreads() {
+      return q("select d.digest_id, d.channel_id, d.root_ts, min(o.slack_ts) as outbox_ts from public.slack_digests d join public.slack_outbox o on o.digest_id = d.digest_id and o.status = 'sent' join public.newsletter_editions e on e.id = d.edition_id where e.status not in ('published','archived') group by d.digest_id, d.channel_id, d.root_ts");
+    },
+    async applyClarification(a) { return ok(await sb.rpc("apply_clarification", { p: { ...a, ...(now ? { now: now().toISOString() } : {}) } }), "apply_clarification"); },
+    async listWork(limit) { return ok(await sb.rpc("list_regeneration_work", { p_limit: limit }), "list_regeneration_work"); },
+    async createProposal(p) { return ok(await sb.rpc("create_revision_proposal", { p }), "create_revision_proposal"); },
+    async recordFailure(storyId, responseIds, code) { return ok(await sb.rpc("record_revision_failure", { p_story: storyId, p_response_ids: responseIds, p_code: code }), "record_revision_failure"); },
   };
 }

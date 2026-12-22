@@ -46,7 +46,11 @@ try {
   const login = async (p, who, password = PASSWORD) => {
     await p.goto(SITE + "/admin/login");
     await p.fill("input[name=email]", ACCOUNTS[who]?.email ?? who); await p.fill("input[name=password]", password);
-    await p.click("button[type=submit]"); await p.waitForLoadState("networkidle");
+    await p.click("button[type=submit]");
+    // Wait for the sign-in to FINISH (the button says "Signing in…" until the server action returns and the page navigates), not just for the
+    // network to look idle: on a loaded machine that returned before the redirect and made the URL assertions race the navigation.
+    await p.waitForFunction(() => !/Signing in/.test(document.body.innerText), null, { timeout: 45000 }).catch(() => {});
+    await p.waitForLoadState("networkidle");
   };
   const ed = async (p, q = "") => { await p.goto(`${SITE}/admin/editions/january-2027${q}`); await settle(p); };
   const story = async (p, id) => { await p.goto(`${SITE}/admin/editions/january-2027/stories/${id}`); await settle(p); };
