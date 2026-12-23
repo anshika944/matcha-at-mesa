@@ -6,7 +6,8 @@
  */
 import type { DigestMessage, DigestResult, ParsedItem, ParsedSource, ParseOptions } from "../digest/parse-digest";
 
-export const DIGEST_CHANNEL = "C0CN3CL9Y1Z";
+import { DIGEST_CHANNEL_ID } from "../constants.ts";
+export const DIGEST_CHANNEL = DIGEST_CHANNEL_ID;
 export const DEFAULT_TRUSTED_POSTERS: readonly string[] = ["U0ARV4NN000"];
 /** App observed on the real 1 Dec connector post (read-only inspection). Fails closed if Slack ever reports a different app. */
 export const DEFAULT_TRUSTED_APP_IDS: readonly string[] = ["A08SF47R6P4"];

@@ -6,9 +6,10 @@
  *  - Every channel-scoped call is locked to the digest channel C0CN3CL9Y1Z. Any other channel id,
  *    including #general_mesa_squad, throws before a request is built.
  *  - The token is passed in by the caller and never logged, returned or placed in an error message.
- *  - No imports: usable from Next server code and from plain node scripts.
+ *  - Only imports the dependency-free constants module: usable from Next server code and from plain node scripts.
  */
-export const DIGEST_CHANNEL_ID = "C0CN3CL9Y1Z";
+import { DIGEST_CHANNEL_ID } from "./constants.ts";
+export { DIGEST_CHANNEL_ID };
 
 const READ_METHODS = ["auth.test", "conversations.history", "conversations.replies", "conversations.info"] as const;
 type ReadMethod = (typeof READ_METHODS)[number];

@@ -28,13 +28,16 @@ export const MIGRATIONS = {
   p3c: "proposed/20261216000003c_drop_redundant_channel_columns.sql",
   p3d: "proposed/20261221000003d_automation_outbox.sql",
   p3e: "proposed/20261222000003e_clarifications_and_revisions.sql",
+  p3f: "proposed/20261223000003f_attestations_gates_reconciliation.sql",
+  p3g: "proposed/20261224000003g_consent_binding_and_reconcile_controls.sql",
 };
 
 /** Fresh database with migrations 1 and 2 (the LIVE state), plus any proposed ones asked for. */
-export async function freshDb(upTo = ["m1", "m2"]) {
+export async function freshDb(upTo = ["m1", "m2"], { sample = false } = {}) {
   const db = new PGlite();
   await db.exec(STUBS);
   for (const k of upTo) await db.exec(read(MIGRATIONS[k]));
+  if (sample) await enableSampleEnvironment(db);
   return db;
 }
 
@@ -50,4 +53,21 @@ export async function addAdmin(db, { role = "admin", slack = null, name = "Test 
   const u = await db.query("insert into auth.users (email) values ($1) returning id", [`${name.replace(/\W/g, "").toLowerCase()}${Math.random().toString(16).slice(2, 6)}@example.test`]);
   const a = await db.query("insert into public.admin_users (auth_user_id,name,email,role,slack_user_id) values ($1,$2,$3,$4,$5) returning id,auth_user_id", [u.rows[0].id, name, `${u.rows[0].id}@example.test`, role, slack]);
   return { adminId: a.rows[0].id, userId: a.rows[0].auth_user_id };
+}
+
+/**
+ * Sample-data policy (Phase 5): every synthetic edition fixture uses a SAMPLE year (2090 to 2100, the database's upper limit) and runs in a
+ * non-production database. This switches a PGlite database to the 'local' environment, which the owner/migration role may do. The
+ * only fixtures allowed below 2090 are the protected real slugs (december-2026, january-2027) used to test their protection, and
+ * the publish-path tests, because the database refuses to publish a sample edition (see tests/fixture-policy).
+ */
+export async function enableSampleEnvironment(db) {
+  await db.exec("update public.automation_settings set environment = 'local' where id = 1");
+}
+
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+/** The n-th unique sample edition slot: years 2090 to 2100 (11 years) times 12 months, so a test can create up to 132 distinct sample editions. */
+export function sampleSlot(n) {
+  const year = 2090 + (n % 11), mo = 1 + (Math.floor(n / 11) % 12), mm = String(mo).padStart(2, "0");
+  return { year, mo, mm, name: MONTHS[mo - 1], slug: `${MONTHS[mo - 1]}-${year}` };
 }

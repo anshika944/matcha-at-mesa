@@ -167,3 +167,13 @@ test("contentHash ignores status, version and timestamps even when a whole datab
   assert.equal(contentHash(row, [], []), a);
   assert.notEqual(contentHash({ ...base, title: "T2" }, [], []), a);
 });
+
+test("Phase 5: an expired request still blocks approval (as in migration 3f) until a person re-opens or cancels it", () => {
+  const ok = { id: "1", headline: "H", editorial_status: "approved", deleted_at: null, image_path: null, imageCleared: null, sourcesVerified: true };
+  assert.deepEqual(editionBlockers([ok], [{ id: "r", request_status: "cancelled" }]), []);
+  assert.match(editionBlockers([ok], [{ id: "r", request_status: "expired" }])[0], /1 missing-content request\(s\) are still open/);
+  assert.equal(canTransition("expired", "cancelled"), true);
+  assert.equal(canTransition("expired", "pending"), true);
+  assert.equal(canTransition("expired", "resolved"), false);
+  assert.equal(canTransition("cancelled", "pending"), false);
+});

@@ -14,7 +14,7 @@
 --     can exist ONLY in a staging/local database and can never be published; real editions can only exist in production.
 --   * Adds notifications_enabled (default FALSE): a database kill switch. A dashboard admin may switch it OFF but never ON.
 --   * Closes an existing gap: a signed-in full admin could UPDATE the whole automation_settings row (including the approver
---     list). Those columns are now service-role / migration only.
+--     list). Every column is now service-role / migration only, except changes in the safer direction (see guard_settings_protected).
 -- ════════════════════════════════════════════════════════════════════════════════════════
 begin;
 
@@ -31,19 +31,26 @@ alter table public.automation_settings
 comment on column public.automation_settings.environment is
   'production = real data only; staging/local = sample data only (edition year >= 2090). Changed only by a migration or the service role.';
 
+-- Phase 5 (H1, M1): the guard compares EVERY column of the row as JSON instead of naming columns. So it cannot break when a column is
+-- missing (migration 3c drops request_channel_id / approval_channel_id; this guard then still works) and a column added later is protected
+-- by default (fail closed). A dashboard session may change only: updated_at, and these settings in the SAFER direction:
+--   enabled true -> false, dry_run false -> true, notifications_enabled true -> false, approval_expiry_hours lower.
+-- Everything else (environment, approvers, channels, schedule_cron, timezone, window_mode, and any future column) is service role / migration only.
 create or replace function public.guard_settings_protected() returns trigger
 language plpgsql set search_path = '' as $$
+declare k text; o jsonb := to_jsonb(old); n jsonb := to_jsonb(new);
 begin
   -- current_user is the PostgREST role for dashboard sessions; the service role and migrations run as other roles.
   if current_user in ('authenticated', 'anon') then
-    if new.environment is distinct from old.environment
-       or new.admin_slack_ids is distinct from old.admin_slack_ids
-       or new.newsletter_channel_id is distinct from old.newsletter_channel_id
-       or new.request_channel_id is distinct from old.request_channel_id
-       or new.approval_channel_id is distinct from old.approval_channel_id
-       or (new.notifications_enabled and not old.notifications_enabled) then
-      raise exception 'environment, approver list, newsletter channel and enabling notifications can only be changed by the service role or a migration';
-    end if;
+    for k in select key from jsonb_each(n) loop
+      if n->k is not distinct from o->k then continue; end if;
+      if k = 'updated_at' then continue; end if;
+      if k = 'enabled' and (o->>k)::boolean and not (n->>k)::boolean then continue; end if;
+      if k = 'dry_run' and not (o->>k)::boolean and (n->>k)::boolean then continue; end if;
+      if k = 'notifications_enabled' and (o->>k)::boolean and not (n->>k)::boolean then continue; end if;
+      if k = 'approval_expiry_hours' and (n->>k)::int < (o->>k)::int then continue; end if;
+      raise exception 'automation setting "%" can only be changed by the service role or a migration (a dashboard admin may only switch things off, turn dry run on, or shorten the approval window)', k;
+    end loop;
   end if;
   return new;
 end $$;
@@ -253,6 +260,8 @@ alter table public.slack_outbox enable row level security;
 create policy slack_outbox_admin_select on public.slack_outbox for select to authenticated using (public.is_admin());
 grant select on public.slack_outbox to authenticated;
 grant all on public.slack_outbox to service_role;
+-- Phase 5 (L2): TRUNCATE does not fire row triggers, so it would bypass the no-delete rule. The service role may not truncate the outbox.
+revoke truncate on public.slack_outbox from service_role;
 
 revoke all on function public.ensure_requests(text), public.enqueue_outbox(jsonb), public.claim_outbox(int, timestamptz),
   public.mark_outbox_sent(uuid, text, timestamptz), public.mark_outbox_failed(uuid, text, boolean, int, timestamptz) from public, anon, authenticated;

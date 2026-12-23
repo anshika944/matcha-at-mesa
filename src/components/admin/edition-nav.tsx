@@ -2,11 +2,13 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { isSampleYear } from "@/lib/workflow/revision-diff";
 
-export type NavCounts = { openRequests?: number; pendingProposals?: number };
+export type NavCounts = { openRequests?: number; pendingProposals?: number; consentIssues?: number; ambiguous?: number };
 const TABS = [
   { key: "stories", label: "Stories", href: (s: string) => `/admin/editions/${s}` },
   { key: "clarifications", label: "Clarifications", href: (s: string) => `/admin/editions/${s}/clarifications` },
   { key: "revisions", label: "Revisions", href: (s: string) => `/admin/editions/${s}/revisions` },
+  { key: "consent", label: "Consent", href: (s: string) => `/admin/editions/${s}/consent` },
+  { key: "notifications", label: "Notifications", href: (s: string) => `/admin/editions/${s}/notifications` },
   { key: "activity", label: "Activity", href: (s: string) => `/admin/editions/${s}/activity` },
 ] as const;
 
@@ -25,7 +27,7 @@ export function EditionNav({ slug, title, status, year, active, counts }: { slug
       {isSampleYear(year) && <p role="note" className="mt-4 rounded-2xl border border-tangerine bg-white p-3 text-sm text-deep-teal"><strong>SAMPLE EDITION</strong> — fake test data for a staging or local database. It can never be published and never mixes with a real edition.</p>}
       <nav aria-label="Edition sections" className="mt-5 flex flex-wrap gap-2 border-b border-border-mint pb-3">
         {TABS.map((t) => {
-          const n = t.key === "clarifications" ? counts?.openRequests : t.key === "revisions" ? counts?.pendingProposals : undefined;
+          const n = t.key === "clarifications" ? counts?.openRequests : t.key === "revisions" ? counts?.pendingProposals : t.key === "consent" ? counts?.consentIssues : t.key === "notifications" ? counts?.ambiguous : undefined;
           return (
             <Link key={t.key} href={t.href(slug)} aria-current={active === t.key ? "page" : undefined}
               className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold ${active === t.key ? "bg-deep-teal text-white" : "bg-white text-deep-teal ring-1 ring-border-mint hover:bg-mint"}`}>

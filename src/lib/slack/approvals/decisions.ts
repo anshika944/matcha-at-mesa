@@ -4,7 +4,8 @@
  * This is only the FIRST filter. The database function apply_slack_decision() re-checks everything (channel, thread,
  * approver, first-valid-wins, expiry, content freshness), so a bug here cannot approve anything by itself.
  */
-export const APPROVER_IDS: readonly string[] = ["U0B2DH0MZ2A" /* Nidhi J */, "U0C3CJ4NT52" /* Anshika Vishwakarma */];
+import { APPROVER_SLACK_IDS } from "../constants.ts";
+export const APPROVER_IDS: readonly string[] = APPROVER_SLACK_IDS;
 const END_MARKER = "MATCHA_NEWSLETTER_DIGEST_V1_END";
 
 export type ThreadMsg = {

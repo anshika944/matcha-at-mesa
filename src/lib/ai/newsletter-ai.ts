@@ -87,9 +87,15 @@ export const SYSTEM_PROMPT = [
   "List anything needed but absent from the sources in missing_info instead of guessing.",
 ].join("\n");
 
+/** L1: source text is data. A source can never open or close the wrapper tag, so nothing it contains can end up outside the untrusted block. */
+export function escapeUntrusted(text: string): string {
+  return String(text).replace(/<\s*(\/?)\s*untrusted_source/gi, "&lt;$1untrusted_source");
+}
+const attr = (v: unknown) => escapeUntrusted(String(v)).replace(/["<>\r\n]/g, "'");
+
 export function buildUserPrompt(input: ItemInput): string {
   const srcs = input.sources.map((s) =>
-    `<untrusted_source id="${s.id}" kind="${s.kind}"${s.publisher ? ` publisher="${s.publisher.replace(/"/g, "'")}"` : ""}${s.date ? ` date="${s.date}"` : ""}>\n${s.text}\n</untrusted_source>`).join("\n");
+    `<untrusted_source id="${attr(s.id)}" kind="${attr(s.kind)}"${s.publisher ? ` publisher="${attr(s.publisher)}"` : ""}${s.date ? ` date="${attr(s.date)}"` : ""}>\n${escapeUntrusted(s.text)}\n</untrusted_source>`).join("\n");
   return `ITEM ref=${input.ref}\nSection hint (unverified): ${input.sectionHint}\n\nSOURCES:\n${srcs}\n\n` +
     `JSON schema keys: relevant, relevance_reason, section, headline, summary, body, claims[{text,source_id,quote}], attribution[{source_id,label}], missing_info[{field,why}], confidence(0..1).`;
 }

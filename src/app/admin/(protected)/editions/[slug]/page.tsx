@@ -10,6 +10,8 @@ import { loadBundle, toActor } from "@/lib/workflow/service";
 import { EditionNav } from "@/components/admin/edition-nav";
 import { OverviewCards } from "@/components/admin/overview-cards";
 import { loadOverview } from "@/lib/workflow/revisions";
+import { loadEditionPanel } from "@/lib/workflow/attestations";
+import { BlockerPanel } from "@/components/admin/blocker-panel";
 import { createStoryAction, syncFromSlackAction, editionDecisionAction, publishAction, rollbackAction, updateRequestAction } from "@/app/admin/editions/actions";
 
 export const dynamic = "force-dynamic";
@@ -36,16 +38,18 @@ export default async function EditionAdminPage({ params, searchParams }: { param
   const statusFilter = Object.keys(STATUS).includes(q.status ?? "") ? q.status : undefined;
   const stories = b.stories.filter((s) => !s.deleted_at && (!filter || secKey(s.section_id) === filter) && (!statusFilter || s.editorial_status === statusFilter) && (!needle || s.headline.toLowerCase().includes(needle)));
   const overview = await loadOverview(sb, b.edition.id, b.stories, b.sections, b.requests);
+  const panel = await loadEditionPanel(sb, { editionId: b.edition.id, status: b.edition.status, year: (b.edition as { year?: number }).year ?? 0, fallbackBlockers: b.blockers, requests: b.requests });
+  const withConsent = panel.dbBlockers && panel.consent.available;   // the migrations 3f and 3g are present: show the full explanation
   const open = (sec?: string) => { const p = new URLSearchParams(); if (sec) p.set("section", sec); if (needle) p.set("q", needle); if (statusFilter) p.set("status", statusFilter); const t = p.toString(); return t ? `/admin/editions/${slug}?${t}` : `/admin/editions/${slug}`; };
   const now = new Date();
   const edApprovals = b.approvals.filter((a) => a.edition_id === b.edition.id && a.story_id === null);
   const approver = canApprove(toActor(admin));
-  const openRequests = b.requests.filter((r) => ["pending", "sent", "responded"].includes(r.request_status));
+  const openRequests = b.requests.filter((r) => ["pending", "sent", "responded", "expired"].includes(r.request_status));
   const base = `/admin/editions/${slug}`;
 
   return (
     <main className="mx-auto max-w-[86rem] px-5 py-10 sm:px-8">
-      <EditionNav slug={slug} title={b.edition.title} status={b.edition.status} year={(b.edition as { year?: number }).year ?? 0} active="stories" counts={{ openRequests: overview.openRequests, pendingProposals: overview.pendingProposals }} />
+      <EditionNav slug={slug} title={b.edition.title} status={b.edition.status} year={(b.edition as { year?: number }).year ?? 0} active="stories" counts={{ openRequests: overview.openRequests, pendingProposals: overview.pendingProposals, ...panel.counts }} />
       <p className="mt-2 text-xs text-muted-teal">Content fingerprint {b.hash.slice(0, 10)}</p>
       <OverviewCards o={overview} slug={slug} />
 
@@ -132,7 +136,7 @@ export default async function EditionAdminPage({ params, searchParams }: { param
       )}
 
       <h2 className="mt-10 font-display text-2xl text-deep-teal">Final edition review</h2>
-      {b.blockers.length > 0 ? (
+      {withConsent ? <BlockerPanel slug={slug} p={panel} heading="Why this edition cannot be approved or published" /> : b.blockers.length > 0 ? (
         <ul className="mt-3 list-disc rounded-2xl bg-white p-5 pl-8 text-sm text-deep-teal ring-1 ring-tangerine">{b.blockers.map((x) => <li key={x}>{x}</li>)}</ul>
       ) : <p className="mt-3 rounded-2xl bg-white p-4 text-sm text-deep-teal ring-1 ring-bright-green">No blockers. The edition can be approved.</p>}
 

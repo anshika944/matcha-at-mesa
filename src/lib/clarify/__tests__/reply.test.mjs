@@ -69,3 +69,15 @@ test("per-field format rules", () => {
   assert.equal(checkValue("link", "https://example.com/" + "a".repeat(300), TODAY), "invalid_link");
   assert.equal(checkValue("publisher", "", TODAY), "empty_value");
 });
+
+// ── Phase 5 follow-up: blank answers are never answers ──
+test("blank, whitespace-only and missing values are refused with a reason and carry no value", () => {
+  for (const text of ["answer 2027-01-001 publisher:", "answer 2027-01-001 publisher:    ", "answer 2027-01-001 publisher:\u00a0", "answer 2027-01-001 link:\u3000"]) {
+    const r = parseClarificationText(text);
+    assert.equal(r.kind, "answers", text);
+    assert.equal(r.answers[0].localReason, "empty_value", JSON.stringify(text));
+    assert.equal(r.answers[0].value, "", "no value is passed on");
+  }
+  assert.equal(parseClarificationText("answer 2027-01-001 publisher").kind, "malformed", "no colon at all");
+  assert.equal(parseClarificationText("answer 2027-01-001 publisher:\u200b").answers[0].localReason, "markup_or_control_characters", "zero-width only");
+});

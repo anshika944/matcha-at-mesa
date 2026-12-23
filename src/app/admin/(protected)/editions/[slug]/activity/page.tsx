@@ -2,7 +2,8 @@ import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { requireAdmin } from "@/lib/admin/auth";
 import { EditionNav } from "@/components/admin/edition-nav";
-import { loadEditionAudit, loadOverview, NEEDS_3E } from "@/lib/workflow/revisions";
+import { loadNavCounts } from "@/lib/workflow/attestations";
+import { loadEditionAudit, NEEDS_3E } from "@/lib/workflow/revisions";
 import { loadBundle } from "@/lib/workflow/service";
 
 export const dynamic = "force-dynamic";
@@ -12,13 +13,13 @@ export default async function ActivityPage({ params }: { params: Promise<{ slug:
   const { sb } = await requireAdmin();
   const { slug } = await params;
   const b = await loadBundle(sb, slug); if (!b) notFound();
-  const [audit, overview] = await Promise.all([loadEditionAudit(sb, b.edition.id), loadOverview(sb, b.edition.id, b.stories, b.sections, b.requests)]);
+  const audit = await loadEditionAudit(sb, b.edition.id);
   const names = new Map<string, string>();
   const ids = [...new Set(audit.rows.map((r) => r.admin_id).filter((x): x is string => !!x))];
   if (ids.length) { const { data } = await sb.from("admin_users").select("id,name").in("id", ids); for (const a of (data ?? []) as { id: string; name: string }[]) names.set(a.id, a.name); }
   return (
     <main className="mx-auto max-w-[86rem] px-5 py-10 sm:px-8">
-      <EditionNav slug={slug} title={b.edition.title} status={b.edition.status} year={(b.edition as { year?: number }).year ?? 0} active="activity" counts={{ openRequests: overview.openRequests, pendingProposals: overview.pendingProposals }} />
+      <EditionNav slug={slug} title={b.edition.title} status={b.edition.status} year={(b.edition as { year?: number }).year ?? 0} active="activity" counts={await loadNavCounts(sb, b.edition.id)} />
       <h2 className="mt-6 font-display text-2xl text-deep-teal">Admin activity on revisions</h2>
       <p className="mt-1 text-xs text-muted-teal">Append-only. Records who decided what and which fields; never the text itself.</p>
       {!audit.available && <p role="status" className="mt-4 rounded-2xl border border-border-mint bg-white p-4 text-sm text-muted-teal">{NEEDS_3E}</p>}

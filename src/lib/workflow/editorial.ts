@@ -10,7 +10,8 @@ import { createHash } from "node:crypto";
 
 // ───────────────────────────── identity ─────────────────────────────
 /** Slack member IDs allowed to approve. Identity is the Slack ID, never a display name or e-mail. */
-export const APPROVER_SLACK_IDS: readonly string[] = ["U0B2DH0MZ2A" /* Nidhi J */, "U0C3CJ4NT52" /* Anshika Vishwakarma */];
+import { APPROVER_SLACK_IDS as SHARED_APPROVER_IDS } from "../slack/constants.ts";
+export const APPROVER_SLACK_IDS: readonly string[] = SHARED_APPROVER_IDS;
 export const PROTECTED_EDITION_SLUGS: readonly string[] = ["december-2026"];   // seed edition: never published/rolled back/changed by this workflow
 
 export type Actor = { adminId: string; role: "admin" | "editor"; slackUserId: string | null };
@@ -138,7 +139,7 @@ export function editionBlockers(stories: readonly ReviewStory[], requests: reado
     if (s.editorial_status === "approved" && s.image_path && s.imageCleared !== true) out.push(`Story "${s.headline.slice(0, 50)}" has an image that is not cleared for external use.`);
     if (s.editorial_status === "approved" && !s.sourcesVerified) out.push(`Story "${s.headline.slice(0, 50)}" has sources that are not verified.`);
   }
-  const open = requests.filter((r) => ["pending", "sent", "responded"].includes(r.request_status));
+  const open = requests.filter((r) => ["pending", "sent", "responded", "expired"].includes(r.request_status));   // mirrors edition_blockers() in migration 3f
   if (open.length) out.push(`${open.length} missing-content request(s) are still open.`);
   return out;
 }
@@ -149,7 +150,8 @@ const TRANSITIONS: Record<RequestStatus, RequestStatus[]> = {
   pending: ["responded", "confirmed_no_updates", "cancelled", "expired"],
   sent: ["responded", "confirmed_no_updates", "cancelled", "expired"],     // 'sent' is unreachable until Slack posting is approved and built
   responded: ["resolved", "pending", "cancelled"],
-  resolved: [], confirmed_no_updates: [], expired: ["pending"], cancelled: [],
+  // An expired request keeps blocking approval (migration 3f) until a person re-opens or cancels it.
+  resolved: [], confirmed_no_updates: [], expired: ["pending", "cancelled"], cancelled: [],
 };
 export const canTransition = (from: RequestStatus, to: RequestStatus) => TRANSITIONS[from]?.includes(to) ?? false;
 

@@ -16,7 +16,7 @@ export async function seed() {
   const dec = (await sql("insert into public.newsletter_editions (title, slug, month, year, status) values ('December 2026 (local stand-in)','december-2026',12,2026,'draft') returning id"))[0];
   const decSec = (await sql("select id from public.newsletter_sections where edition_id=$1 and section_key='news'", [dec.id]))[0];
   await sql("insert into public.newsletter_stories (edition_id, section_id, story_type, headline, source_type, editorial_status, display_order) values ($1,$2,'news','LOCAL December seed story','seed','draft',1)", [dec.id, decSec.id]);
-  const ed = (await sql("insert into public.newsletter_editions (title, slug, month, year, status) values ('LOCAL TEST edition','january-2027',1,2027,'draft') returning id"))[0];
+  const ed = (await sql("insert into public.newsletter_editions (title, slug, month, year, status) values ('LOCAL TEST edition','january-2091',1,2091,'draft') returning id"))[0];
   const sec = Object.fromEntries((await sql("select id, section_key from public.newsletter_sections where edition_id=$1", [ed.id])).map((r) => [r.section_key, r.id]));
   const st = async (section, type, headline, extra = {}) => (await sql(
     "insert into public.newsletter_stories (edition_id, section_id, story_type, headline, short_description, source_type, content_origin, editorial_status, display_order, image_path) values ($1,$2,$3,$4,$5,$6,$7,'draft',$8,$9) returning id",

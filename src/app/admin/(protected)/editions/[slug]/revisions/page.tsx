@@ -3,9 +3,10 @@ import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { requireAdmin } from "@/lib/admin/auth";
 import { EditionNav } from "@/components/admin/edition-nav";
+import { loadNavCounts } from "@/lib/workflow/attestations";
 import { SECTIONS } from "@/lib/newsletter/sections";
 import { REVISION_STATUS_LABEL } from "@/lib/workflow/revision-diff";
-import { loadOverview, loadRevisionList, NEEDS_3E } from "@/lib/workflow/revisions";
+import { loadRevisionList, NEEDS_3E } from "@/lib/workflow/revisions";
 import { loadBundle } from "@/lib/workflow/service";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ export default async function RevisionsPage({ params, searchParams }: { params: 
   const { sb } = await requireAdmin();
   const { slug } = await params; const q = await searchParams;
   const b = await loadBundle(sb, slug); if (!b) notFound();
-  const [list, overview] = await Promise.all([loadRevisionList(sb, b.edition.id), loadOverview(sb, b.edition.id, b.stories, b.sections, b.requests)]);
+  const list = await loadRevisionList(sb, b.edition.id);
   const s = (STATUSES as readonly string[]).includes(q.s ?? "") ? (q.s as string) : "proposed";
   const section = SECTIONS.some((x) => x.key === q.section) ? q.section : undefined;
   const needle = (q.q ?? "").trim().toLowerCase().slice(0, 80);
@@ -23,7 +24,7 @@ export default async function RevisionsPage({ params, searchParams }: { params: 
   const href = (over: Record<string, string | undefined>) => { const p = new URLSearchParams(); const m = { s, section, q: needle || undefined, ...over }; for (const [k, v] of Object.entries(m)) if (v) p.set(k, v); return `?${p}`; };
   return (
     <main className="mx-auto max-w-[86rem] px-5 py-10 sm:px-8">
-      <EditionNav slug={slug} title={b.edition.title} status={b.edition.status} year={(b.edition as { year?: number }).year ?? 0} active="revisions" counts={{ openRequests: overview.openRequests, pendingProposals: overview.pendingProposals }} />
+      <EditionNav slug={slug} title={b.edition.title} status={b.edition.status} year={(b.edition as { year?: number }).year ?? 0} active="revisions" counts={await loadNavCounts(sb, b.edition.id)} />
       <p className="mt-4 max-w-3xl text-sm text-muted-teal">Revised drafts proposed after clarification answers arrived. A proposal never changes a story until a full admin accepts chosen fields. Accepting content that differs withdraws any approval; nothing here publishes.</p>
       {!list.available && <p role="status" className="mt-4 rounded-2xl border border-border-mint bg-white p-4 text-sm text-muted-teal">{NEEDS_3E}</p>}
       <div className="mt-5 flex flex-wrap items-center gap-2" aria-label="Status filter">

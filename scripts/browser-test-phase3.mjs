@@ -9,9 +9,12 @@ process.env.LOCAL_BACKEND_URL = "http://127.0.0.1:54398";
 const { PASSWORD, ACCOUNTS, query } = await import("./browser-seed.mjs");
 const BACKEND = "http://127.0.0.1:54398", SITE = "http://127.0.0.1:3101", SHOTS = "docs/screenshots/phase3";
 fs.mkdirSync(SHOTS, { recursive: true });
-const kids = [];
-const run = (cmd, args, env) => { const c = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: "ignore", shell: process.platform === "win32" }); kids.push(c); return c; };
-const stop = () => { for (const c of kids) { try { spawn("taskkill", ["/pid", String(c.pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* gone */ } } };
+import { createGuard } from "./lib/process-guard.mjs";
+// Cleanup only stops processes this run spawned, after checking command line, owner and start time (never a port number alone).
+const guard = createGuard({ root: process.cwd(), ports: [3101, 54398] });
+guard.assertPortsFree();
+const run = (cmd, args, env) => guard.register(spawn(cmd, args, { env: { ...process.env, ...env }, stdio: "ignore", shell: process.platform === "win32" }));
+const stop = () => { for (const r of guard.stopAll()) if (!r.stopped) console.log("left running:", r.pid, r.reason); };
 const up = async (u, ms) => { const end = Date.now() + ms; while (Date.now() < end) { try { if ((await fetch(u)).status < 500) return true; } catch { /* not yet */ } await new Promise((r) => setTimeout(r, 1000)); } return false; };
 const LOCAL_ENV = {
   NEXT_PUBLIC_SUPABASE_URL: BACKEND, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "local-test-anon-key", SUPABASE_SECRET_KEY: "local-test-not-a-real-key",
@@ -63,7 +66,7 @@ async function seedSample() {
 
 let browser, seeded;
 try {
-  run("node", ["scripts/local-test-backend.mjs"], { LOCAL_BACKEND_PORT: "54398", LOCAL_BACKEND_MIGRATIONS: "m1,m2,p3a,p3b,p3d,p3e" });
+  run("node", ["scripts/local-test-backend.mjs"], { LOCAL_BACKEND_PORT: "54398", LOCAL_BACKEND_MIGRATIONS: process.env.BROWSER_MIGRATIONS ?? "m1,m2,p3a,p3b,p3d,p3e" });
   ok(await up(BACKEND + "/__health", 60000), "backend did not start");
   seeded = await seedSample();
   run("npx", ["next", "dev", "-p", "3101"], LOCAL_ENV);
@@ -150,7 +153,7 @@ try {
   });
   await step("discard needs confirmation, leaves the story untouched and keeps the proposal", async () => {
     const before = await one("select headline, short_description, full_content, editorial_status from public.newsletter_stories where id=$1", [out.discard.story]);
-    await go(admin, `${base}/revisions/${out.discard.rev}`); await admin.getByTestId("review-discard").click(); await settle(admin);
+    await go(admin, `${base}/revisions/${out.discard.rev}`); await admin.getByTestId("review-discard").click(); await admin.waitForURL(/step=discard/, { timeout: 90000 }); await settle(admin);
     ok(await admin.getByTestId("confirm-discard").isVisible(), "no confirmation"); await admin.fill("textarea[name=reason]", "wrong publisher"); await shot(admin, "09-confirm-discard");
     await admin.getByTestId("confirm-discard-submit").click(); await admin.waitForURL(/msg=/, { timeout: 90000 }); await settle(admin);
     ok(JSON.stringify(await one("select headline, short_description, full_content, editorial_status from public.newsletter_stories where id=$1", [out.discard.story])) === JSON.stringify(before), "story changed");

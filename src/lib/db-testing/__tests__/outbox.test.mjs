@@ -1,14 +1,20 @@
 // DATABASE tests for proposed migration 3d (outbox, request tracking, kill switch, environment and sample isolation).
 // Real migrations 1, 2, 3a, 3b and 3d in an in-process Postgres (PGlite). Nothing here touches Supabase, Slack or the network.
-import test from "node:test";
+import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { freshDb, as, addAdmin } from "../harness.mjs";
+import { as, addAdmin } from "../harness.mjs";
+import { createIsolatedProductionDb } from "../isolation.mjs";
 
 const CH = "C0CN3CL9Y1Z", SRC = "C04RK5MMX18", TS = "1800000001.000100", DIGEST = "MBD-2027-01-20261221";
 const rejects = (p, re) => assert.rejects(p, re);
 
+
+// Real-year editions are used here because the database refuses to publish a sample edition. They exist ONLY inside a disposable, in-memory,
+// production-equivalent database from isolation.mjs, with the network blocked, and each one is destroyed (and checked) after its test.
+const opened = [];
+afterEach(async () => { for (const d of opened.splice(0)) await d.closeIsolated(); });
 async function world() {
-  const db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d"]);
+  const db = await createIsolatedProductionDb(["m1", "m2", "p3a", "p3b", "p3d"]); opened.push(db);
   const admin = await addAdmin(db, { role: "admin", slack: "U0C3CJ4NT52", name: "Anshika" });
   const editor = await addAdmin(db, { role: "editor", slack: null, name: "Editor" });
   await db.exec(`insert into public.slack_digests (digest_id, edition_key, channel_id, root_ts, poster_user_id, header, ingest_status)
@@ -168,7 +174,7 @@ test("settings guard: a dashboard admin cannot change environment, approvers, ne
   await rejects(A("update public.automation_settings set admin_slack_ids = array_append(admin_slack_ids, 'U0ATTACKER1')"), /only be changed by the service role/);
   await rejects(A("update public.automation_settings set newsletter_channel_id = 'C04RK5MMX18'"), /only be changed by the service role/);
   await rejects(A("update public.automation_settings set notifications_enabled = true"), /only be changed by the service role/);
-  await A("update public.automation_settings set dry_run = not dry_run");                 // unrelated column: still allowed
+  await A("update public.automation_settings set dry_run = true");                        // Phase 5: dry run may be switched ON (safer) or left as is; turning it OFF is covered in phase5-step1-db.test.mjs
   await w.svc("update public.automation_settings set notifications_enabled = true");     // service role may enable
   await A("update public.automation_settings set notifications_enabled = false");        // an admin may always switch OFF
   assert.equal((await w.svc("select notifications_enabled n from public.automation_settings"))[0].n, false);
