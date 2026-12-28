@@ -1,5 +1,7 @@
 # Phase 4 — System audit and migration readiness (AUDIT ONLY)
 
+> **Changed on 28 Dec 2026:** the app can now read `#general_mesa_squad` directly (read-only) and post approval buttons in `#newsletter-pg`, both off by default. See [slack-review-and-collection.md](slack-review-and-collection.md), which wins where the two differ.
+
 Date: 2026-12-22. No application code, SQL, environment, Slack, Supabase, Anthropic or Vercel state was changed. Evidence labels:
 **[T]** = reproduced by running a scratch script against the local PGlite harness (nothing in the repo was modified), **[R]** = read in code/SQL, **[U]** = unverifiable locally, needs real-service evidence.
 

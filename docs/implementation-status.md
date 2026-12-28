@@ -1,5 +1,7 @@
 # Matcha at Mesa: automation implementation status (16 Dec 2026)
 
+> **Changed on 28 Dec 2026:** the app can now read `#general_mesa_squad` directly (read-only) and post approval buttons in `#newsletter-pg`, both off by default. See [slack-review-and-collection.md](slack-review-and-collection.md), which wins where the two differ.
+
 Nothing here is deployed, published, applied to the live database, or sent to Slack. Status words are used strictly:
 
 - **Implemented**: code exists, type-checks, lints, and its pure logic is unit-tested.

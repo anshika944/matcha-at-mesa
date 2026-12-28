@@ -18,22 +18,25 @@ need("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "browser-safe key");
 need("SUPABASE_SECRET_KEY", "server only; ingestion and decision sync");
 row("NEXT_PUBLIC_SITE_URL", has("NEXT_PUBLIC_SITE_URL") ? "SET" : "not set locally (defaults to localhost; MUST be set in hosting)");
 
-console.log("\nSlack (read-only, #newsletter-pg only)");
+console.log("\nSlack");
 row("SLACK_BOT_TOKEN", has("SLACK_BOT_TOKEN") ? "SET" : "MISSING  (needed only when SLACK_INGEST_ENABLED=1)");
-row("SLACK_SIGNING_SECRET", "not used (no inbound Slack endpoint exists)");
+if (on("SLACK_REVIEW_ENABLED")) need("SLACK_SIGNING_SECRET", "required for the approval buttons");
+else row("SLACK_SIGNING_SECRET", has("SLACK_SIGNING_SECRET") ? "SET (unused while SLACK_REVIEW_ENABLED is off)" : "not set (fine while SLACK_REVIEW_ENABLED is off)");
 row("SLACK_TRUSTED_APP_IDS", has("SLACK_TRUSTED_APP_IDS") ? "OVERRIDDEN (default A08SF47R6P4 should normally apply)" : "default A08SF47R6P4");
 
 console.log("\nFeature flags (everything must be OFF until you approve)");
-for (const k of ["SLACK_INGEST_ENABLED", "DB_INGEST_ENABLED", "FEATURE_APPROVALS", "FEATURE_PUBLISHING"]) row(k, on(k) ? "ON" : "OFF");
+for (const k of ["SLACK_INGEST_ENABLED", "DB_INGEST_ENABLED", "SLACK_COLLECT_ENABLED", "SLACK_REVIEW_ENABLED", "FEATURE_APPROVALS", "FEATURE_PUBLISHING"]) row(k, on(k) ? "ON" : "OFF");
 const ai = process.env.AI_PROVIDER === "anthropic" ? "anthropic" : "mock";
 row("AI_PROVIDER", ai);
 if (ai === "anthropic") need("ANTHROPIC_API_KEY", "required for AI_PROVIDER=anthropic");
 else row("ANTHROPIC_API_KEY", has("ANTHROPIC_API_KEY") ? "SET (unused while AI_PROVIDER=mock)" : "not set (fine)");
 row("AI_MAX_CALLS_PER_RUN", process.env.AI_MAX_CALLS_PER_RUN ? "set" : "default 25");
-row("CRON_SECRET", has("CRON_SECRET") ? "SET" : "not set (no scheduled endpoint exists yet)");
+row("CRON_SECRET", has("CRON_SECRET") ? "SET" : "not set (the scheduled endpoint refuses every call)");
 
 console.log("\nSafety checks");
 if (on("DB_INGEST_ENABLED") && !on("SLACK_INGEST_ENABLED")) { problems++; console.log("PROBLEM  DB_INGEST_ENABLED is on but SLACK_INGEST_ENABLED is off."); }
+for (const k of ["SLACK_COLLECT_ENABLED", "SLACK_REVIEW_ENABLED"]) if (on(k) && !(on("SLACK_INGEST_ENABLED") && on("DB_INGEST_ENABLED"))) { problems++; console.log(`PROBLEM  ${k} needs SLACK_INGEST_ENABLED and DB_INGEST_ENABLED.`); }
+if (on("SLACK_COLLECT_ENABLED") && ai !== "anthropic") { problems++; console.log("PROBLEM  SLACK_COLLECT_ENABLED needs AI_PROVIDER=anthropic."); }
 if (on("FEATURE_PUBLISHING")) console.log("NOTE     FEATURE_PUBLISHING is ON: manual publishing is enabled.");
 if (/^NEXT_PUBLIC_.*(SECRET|TOKEN)/m.test(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "")) { problems++; console.log("PROBLEM  a secret appears to use a NEXT_PUBLIC_ name."); }
 const gi = fs.existsSync(new URL("../.gitignore", import.meta.url)) ? fs.readFileSync(new URL("../.gitignore", import.meta.url), "utf8") : "";

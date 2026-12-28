@@ -63,7 +63,7 @@ export function pgliteSupabase(db, { role = "service_role", userId = null } = {}
 }
 
 /** Pipeline store over PGlite, calling the same RPCs the Supabase store calls (as service_role). */
-export function pgliteStore(db) {
+export function pgliteStore(db, { pending = false } = {}) {
   const sb = pgliteSupabase(db, { role: "service_role" });
   const ok = (r, what) => { if (r.error) throw new Error(`${what}: ${r.error.message}`); return r.data; };
   const q = async (sql, params = []) => { await db.exec("set role service_role"); try { return (await db.query(sql, params)).rows; } finally { await db.exec("reset role"); } };
@@ -72,6 +72,12 @@ export function pgliteStore(db) {
     async knownSourceKeys() { return new Map((await q("select s.source_key, d.digest_id from public.digest_item_sources s join public.digest_items i on i.id=s.item_id join public.slack_digests d on d.id=i.digest_row_id where d.ingest_status='drafted'")).map((r) => [r.source_key, r.digest_id])); },
     async ingest(p) { return { status: ok(await sb.rpc("ingest_digest", { p }), "ingest_digest").status }; },
     async createDrafts(p) { return ok(await sb.rpc("create_drafts", { p }), "create_drafts"); },
+    ...(pending ? { async pendingDigests() { return ok(await sb.rpc("pending_digests"), "pending_digests"); } } : {}),   // this and the next five need migration 3f
+    async collectState() { return ok(await sb.rpc("collect_state"), "collect_state"); },
+    async knownSources(keys) { return ok(await sb.rpc("known_sources", { p_keys: keys }), "known_sources"); },
+    async reviewState() { return ok(await sb.rpc("review_state"), "review_state"); },
+    async recordCard(c) { ok(await sb.rpc("record_card", { p: c }), "record_card"); },
+    async applyClick(c) { return ok(await sb.rpc("apply_review_click", { p: c }), "apply_review_click"); },
     async ensureRequests(digestId) { return ok(await sb.rpc("ensure_requests", { p_digest_id: digestId }), "ensure_requests"); },
     async enqueueOutbox(p) { return ok(await sb.rpc("enqueue_outbox", { p }), "enqueue_outbox"); },
     async openDigests() { return q("select d.digest_id, d.root_ts from public.slack_digests d join public.newsletter_editions e on e.id=d.edition_id where d.ingest_status='drafted' and e.status in ('draft','draft_generated','content_ready','awaiting_admin_approval','changes_requested','approved')"); },

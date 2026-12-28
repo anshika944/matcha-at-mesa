@@ -2,8 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   processItem, createMockProvider, createAnthropicProvider, providerFromEnv, privacyScan, redactContactDetails,
-  checkTraceability, detectDuplicates, extractMedia, aiDraftSchema, buildUserPrompt, parseModelJson,
-} from "../newsletter-ai.ts";
+  checkTraceability, detectDuplicates, extractMedia, aiDraftSchema, buildUserPrompt, parseModelJson, resolveDates } from "../newsletter-ai.ts";
 
 const item = (over = {}, srcOver = {}) => ({
   ref: "2027-01-001", sectionHint: "news", routineSummary: "summary", flags: [], relatedRefs: [],
@@ -109,6 +108,30 @@ test("figures written with Indian or Western digit grouping are traced correctly
   assert.notEqual(ok.status, "ai_error", ok.reasons.join());
   const bad = await processItem(stub(() => draftJson({ summary: "A fund of 1,00,001 was announced here.", claims: [{ text: "x", source_id: "s1", quote: "The fund is ₹ 1,00,000" }] })), item({}, src));
   assert.match(bad.reasons[0], /NUMBER_NOT_IN_SOURCE/);
+});
+
+// ── relative dates ──
+test("relative words become exact dates from the day the message was sent; vague ones are left alone", () => {
+  const r = (text, sent = "2026-12-21") => resolveDates({ text, sent }).map((x) => `${x.phrase}=${x.date.toISOString().slice(0, 10)}`);   // a Monday
+  assert.deepEqual(r("Yesterday we met. Last Friday's Demo Day. See you tomorrow, today or tonight"), ["yesterday=2026-12-20", "last friday=2026-12-18", "tomorrow=2026-12-22", "today=2026-12-21", "tonight=2026-12-21"]);
+  assert.deepEqual(r("last Monday"), ["last monday=2026-12-14"], "never the day itself");
+  assert.deepEqual(r("yesterday", "2027-01-01"), ["yesterday=2026-12-31"]);
+  assert.deepEqual(r("A workshop on Tuesday, next week or this month"), []);
+  assert.deepEqual(resolveDates({ text: "yesterday" }), [], "no sent date, no guess");
+  assert.match(buildUserPrompt(item({}, { text: "Last Friday was fun", sent: "2026-12-21" })), /sent="21 December 2026" dates="last friday = 18 December 2026"/);
+});
+test("the fact check accepts exactly the resolved date, and nothing else gets looser", async () => {
+  const src = { text: "Last Friday's Demo Day had nine teams.", sent: "2026-12-21", date: null };
+  const run = (summary) => processItem(stub(() => draftJson({ headline: "Demo Day brings teams together", summary, claims: [{ text: "x", source_id: "s1", quote: "Demo Day had nine teams" }] })), item({}, src));
+  for (const good of ["Demo Day on 18 December had nine teams.", "Demo Day on Friday, 18 December 2026 had nine teams.", "Demo Day on December 18th, 2026 had nine teams.", "Demo Day in December 2026 had nine teams.", "Demo Day in December had nine teams."]) {
+    const out = await run(good); assert.notEqual(out.status, "ai_error", `${good} ${out.reasons}`);
+    assert.ok(!out.warnings.some((w) => w.startsWith("RELATIVE_DATE")), good);
+  }
+  for (const bad of ["Demo Day on 19 December had nine teams.", "Demo Day on 18 November had nine teams.", "Demo Day had 18 teams on stage.", "Demo Day had 12 teams on stage.", "Demo Day on 18 December 2025 had nine teams.", "Demo Day on December 19 had nine teams."]) {
+    const out = await run(bad); assert.equal(out.status, "ai_error", bad); assert.match(out.reasons[0], /NUMBER_NOT_IN_SOURCE/);
+  }
+  const left = await run("Last Friday's Demo Day had nine teams.");
+  assert.equal(left.status, "needs_review"); assert.ok(left.warnings.includes("RELATIVE_DATE:Friday"));
 });
 
 // ── privacy ──

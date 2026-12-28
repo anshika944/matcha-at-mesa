@@ -6,7 +6,7 @@ import { requireAdmin } from "@/lib/admin/auth";
 import { flags } from "@/lib/flags";
 import { canApprove, canEditStory } from "@/lib/workflow/editorial";
 import { loadBundle, toActor } from "@/lib/workflow/service";
-import { clearMediaAction, createRequestAction, saveStoryAction, storyDecisionAction, verifySourceAction } from "@/app/admin/editions/actions";
+import { clearMediaAction, consentAction, createRequestAction, saveStoryAction, storyDecisionAction, verifySourceAction } from "@/app/admin/editions/actions";
 
 export const dynamic = "force-dynamic";
 const field = "w-full rounded-xl border border-border-mint bg-white px-3 py-2 text-sm text-deep-teal";
@@ -24,6 +24,9 @@ export default async function StoryAdminPage({ params, searchParams }: { params:
   const approver = canApprove(actor);
   const sources = b.sourcesByStory[story.id] ?? [];
   const missing = (Array.isArray(story.missing_info) ? story.missing_info : []) as { field?: string; why?: string }[];
+  const secKey = b.sections.find((s) => s.id === story.section_id)?.section_key;
+  const asksConsent = b.consents !== null && story.source_type !== "seed" && (secKey === "students" || secKey === "mentors");
+  const consent = b.consents?.[story.id];
   const hasMedia = !!story.image_path;
   const cleared = hasMedia && b.cleared[story.image_path as string] === true;
 
@@ -75,6 +78,20 @@ export default async function StoryAdminPage({ params, searchParams }: { params:
             <form action={clearMediaAction} className="mt-2">
               <input type="hidden" name="slug" value={slug} /><input type="hidden" name="storyId" value={story.id} /><input type="hidden" name="path" value={story.image_path as string} />
               <Button type="submit" name="cleared" value={cleared ? "0" : "1"} size="sm" variant="outlineLight">{cleared ? "Remove clearance" : "Confirm permission to publish this image"}</Button>
+            </form>
+          )}
+        </>
+      )}
+
+      {asksConsent && (
+        <>
+          <h2 className="mt-8 font-display text-2xl text-deep-teal">Consent</h2>
+          <p className="mt-2 text-sm text-muted-teal">{consent ? `Recorded: ${consent}` : "Not recorded. The edition cannot be approved until the person featured has agreed."}</p>
+          {admin.role === "admin" && (
+            <form action={consentAction} className="mt-2 flex flex-wrap items-end gap-2">
+              <input type="hidden" name="slug" value={slug} /><input type="hidden" name="storyId" value={story.id} />
+              {!consent && <label className="text-sm text-deep-teal">Who agreed, and how?<input name="note" required minLength={3} maxLength={500} className={field} /></label>}
+              <Button type="submit" name="given" value={consent ? "0" : "1"} size="sm" variant="outlineLight">{consent ? "Withdraw consent" : "Record consent"}</Button>
             </form>
           )}
         </>

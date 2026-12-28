@@ -1,5 +1,7 @@
 # Matcha at Mesa — Slack workflow architecture (v3: digest routine + single bot channel)
 
+> **Changed on 28 Dec 2026:** the app can now read `#general_mesa_squad` directly (read-only) and post approval buttons in `#newsletter-pg`, both off by default. See [slack-review-and-collection.md](slack-review-and-collection.md), which wins where the two differ.
+
 Status: **PLAN — nothing here is built, applied, or sent.** Phase 1 (Supabase, RLS, admin sign-in, December draft) is preserved unchanged; everything below is additive. Code that exists: the pure digest parser, a read-only Slack client, and a dry-run ingestion module (see `docs/implementation-status.md`). No Slack message has ever been sent by any of it, and nothing writes to the database unless `DB_INGEST_ENABLED=1` and migration 3a is applied. Anything labelled **PROPOSED** is not implemented and is not in the live database.
 
 ## 0. Two channels, two access methods (approved architecture)

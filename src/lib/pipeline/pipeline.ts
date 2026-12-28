@@ -18,8 +18,10 @@ export interface PipelineStore {
   knownDigestIds(): Promise<Set<string>>;
   knownSourceKeys(): Promise<Map<string, string>>;
   ingest(p: IngestPayload): Promise<{ status: "stored" | "duplicate_digest" | "duplicate_source" }>;
-  createDrafts(p: { digest_id: string; drafts: DraftPayload[] }): Promise<{ edition_id: string; slug: string; created: number; skipped: number }>;
+  createDrafts(p: { digest_id: string; drafts: DraftPayload[] }): Promise<{ edition_id: string; slug: string; created: number; skipped: number; retrying?: number }>;
   openDigests(): Promise<{ digest_id: string; root_ts: string }[]>;
+  /** Optional (needs migration 3f). Stored digests with unfinished items: new ones, and failed ones with tries left. */
+  pendingDigests?(): Promise<{ digest_id: string; items: ParsedItem[] }[]>;
   /** Optional (needs migration 3d). Creates one request per story that needs information; returns those not yet announced. */
   ensureRequests?(digestId: string): Promise<(RequestLine & { request_id: string })[]>;
   /** Optional (needs migration 3d). Queues ONE message row. Nothing is sent to Slack by this call. */
@@ -40,13 +42,16 @@ export function buildIngestPayload(d: AcceptedDigest) {
   return { digest: rows.digest, items: rows.items, sources: rows.sources };
 }
 
+/** The India-time day a Slack message was sent. */
+const sentOn = (ts: string) => new Date((Number(ts) + 330 * 60) * 1000).toISOString().slice(0, 10);
+
 export function toItemInput(item: ParsedItem): ItemInput {
   const sources: SourceInput[] = [];
   item.sources.forEach((s, i) => {
-    if (s.kind === "slack") sources.push({ id: `s${i + 1}`, kind: "slack", text: s.text_verbatim, author: s.author_user_id, files: s.files.map((f) => ({ file_id: f.file_id, name: f.name, mimetype: f.mimetype, size: f.size })) });
+    if (s.kind === "slack") sources.push({ id: `s${i + 1}`, kind: "slack", text: s.text_verbatim, sent: sentOn(s.message_ts), author: s.author_user_id, files: s.files.map((f) => ({ file_id: f.file_id, name: f.name, mimetype: f.mimetype, size: f.size })) });
     else sources.push({ id: `s${i + 1}`, kind: "web_press", text: s.headline_verbatim, url: s.url, publisher: s.publisher, date: s.published_date ?? s.published_date_reported });
   });
-  item.thread_replies.forEach((r, i) => sources.push({ id: `r${i + 1}`, kind: "slack", text: r.text_verbatim, author: r.author_user_id }));
+  item.thread_replies.forEach((r, i) => sources.push({ id: `r${i + 1}`, kind: "slack", text: r.text_verbatim, sent: sentOn(r.message_ts), author: r.author_user_id }));
   return { ref: item.ref, sectionHint: item.sectionKey, routineSummary: item.summary_ai, sources, flags: item.flags, relatedRefs: item.related_refs };
 }
 
@@ -73,6 +78,37 @@ export type PipelineReport = {
              notify?: { requests: number; queued: boolean; error?: string } }[];
 };
 
+/**
+ * Drafts the given items of a STORED digest and saves them. With migration 3f every item is saved as soon as it is drafted, so a run that
+ * is cut off never pays for the same item twice, and failed or unreached items (`stopAt`, epoch ms) are left for the next run.
+ */
+export async function draftItems(store: PipelineStore, provider: Provider, digestId: string, items: readonly ParsedItem[], stopAt = Infinity) {
+  const resumable = !!store.pendingDigests;
+  const inputs = items.map(toItemInput);
+  const dupOf = new Map<string, string>();
+  for (const f of detectDuplicates(inputs)) if (f.kind === "duplicate" && !dupOf.has(f.b)) dupOf.set(f.b, f.a);
+  const outcomes: Record<string, number> = {};
+  const res = { slug: "", created: 0, skipped: 0, retrying: 0 };
+  let batch: DraftPayload[] = [];
+  const save = async () => {
+    const r = await store.createDrafts({ digest_id: digestId, drafts: batch });
+    res.slug = r.slug; res.created += r.created; res.skipped += r.skipped; res.retrying = r.retrying ?? 0;
+    batch = [];
+  };
+  if (!inputs.length) await save();                              // an empty collection still gets its edition
+  for (const input of inputs) {
+    if (resumable && Date.now() >= stopAt) break;
+    const dup = dupOf.get(input.ref) ?? null;
+    const processed = dup ? null : await processItem(provider, input).catch(() => ({ ref: input.ref, status: "ai_error" as const, reasons: ["provider_error"], draft: null, missing: [], media: [], warnings: [], provider: provider.name }));
+    const d = toDraftPayload(input, processed as ProcessedItem, dup);
+    outcomes[d.outcome] = (outcomes[d.outcome] ?? 0) + 1;
+    batch.push(d);
+    if (resumable) await save();
+  }
+  if (batch.length) await save();
+  return { res, outcomes };
+}
+
 export async function runPipeline(o: { reader: ReaderLike; store: PipelineStore; provider: Provider; dryRun: boolean; now?: () => Date; parseOptions?: ParseOptions;
   /** When set (and the store supports it), missing-information requests are created and ONE message per digest is QUEUED. Nothing is posted. */
   notifications?: { dashboardBase?: string | null; repliesEnabled?: boolean } }): Promise<PipelineReport> {
@@ -87,18 +123,9 @@ export async function runPipeline(o: { reader: ReaderLike; store: PipelineStore;
       const ing = await o.store.ingest(buildIngestPayload(d));
       if (ing.status === "duplicate_source") { out.digests.push({ digestId, ingest: ing.status, outcomes: {}, error: "a source in this digest is already stored" }); continue; }
 
-      const inputs = d.newItems.map(toItemInput);
-      const dupOf = new Map<string, string>();
-      for (const f of detectDuplicates(inputs)) if (f.kind === "duplicate" && !dupOf.has(f.b)) dupOf.set(f.b, f.a);
-      const drafts: DraftPayload[] = [];
-      for (const input of inputs) {
-        const dup = dupOf.get(input.ref) ?? null;
-        const processed = dup ? null : await processItem(o.provider, input).catch(() => ({ ref: input.ref, status: "ai_error" as const, reasons: ["provider_error"], draft: null, missing: [], media: [], warnings: [], provider: o.provider.name }));
-        drafts.push(toDraftPayload(input, processed as ProcessedItem, dup));
-      }
-      const res = await o.store.createDrafts({ digest_id: digestId, drafts });
-      const outcomes: Record<string, number> = {};
-      for (const x of drafts) outcomes[x.outcome] = (outcomes[x.outcome] ?? 0) + 1;
+      const pending = o.store.pendingDigests ? (await o.store.pendingDigests()).find((x) => x.digest_id === digestId) : { items: d.newItems };
+      if (!pending) { out.digests.push({ digestId, ingest: ing.status, outcomes: {}, error: "its edition no longer accepts drafts" }); continue; }   // checked BEFORE paying for AI
+      const { res, outcomes } = await draftItems(o.store, o.provider, digestId, pending.items);
       const row: PipelineReport["digests"][number] = { digestId, ingest: ing.status, drafts: { created: res.created, skipped: res.skipped, slug: res.slug }, outcomes };
       if (o.notifications && o.store.ensureRequests && o.store.enqueueOutbox) {
         // Queueing is best-effort and separate from drafting: a failure here never undoes or fails the drafts.

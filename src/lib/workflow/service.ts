@@ -31,6 +31,10 @@ export type Bundle = {
   approvals: (ApprovalRecord & { comments: string | null; channel: string })[];
   invalidations: Invalidation[]; sourcesByStory: Record<string, Record<string, unknown>[]>;
   cleared: Record<string, boolean>; hash: string; blockers: string[];
+  /** Story id -> how consent was given. Null until migration 3f is applied (the database does not require it before then either). */
+  consents: Record<string, string> | null;
+  /** Items the AI could not draft. After three tries they are left for a person. */
+  failedItems: { ref: string; attempts: number }[];
 };
 
 export async function loadBundle(sb: SupabaseClient, slug: string): Promise<Bundle | null> {
@@ -45,10 +49,12 @@ export async function loadBundle(sb: SupabaseClient, slug: string): Promise<Bund
   ]);
   const st = (stories.data ?? []) as unknown as StoryRow[];
   const ids = st.map((s) => s.id);
-  const [storyApps, srcs, media] = await Promise.all([
+  const [storyApps, srcs, media, cons, failed] = await Promise.all([
     ids.length ? sb.from("story_approvals").select("*").in("story_id", ids).order("created_at", { ascending: false }) : Promise.resolve({ data: [] as unknown[] }),
     ids.length ? sb.from("content_sources").select("*").in("story_id", ids) : Promise.resolve({ data: [] as unknown[] }),
     sb.from("media_assets").select("path,cleared_for_external_use").in("path", st.map((s) => s.image_path).filter((p): p is string => !!p)),
+    sb.from("story_consents").select("story_id,note").in("story_id", ids),
+    loadFailedItems(sb, e.id),
   ]);
   const approvals = [...((apps.data ?? []) as unknown[]), ...((storyApps.data ?? []) as unknown[])] as Bundle["approvals"];
   const inv = approvals.length ? await sb.from("approval_invalidations").select("approval_id,reason").in("approval_id", approvals.map((a) => a.id)) : { data: [], error: null };
@@ -59,8 +65,19 @@ export async function loadBundle(sb: SupabaseClient, slug: string): Promise<Bund
   const sections = (secs.data ?? []) as unknown as SectionRow[];
   const hash = contentHash(e, sections.map((s) => ({ id: s.id, section_key: s.section_key, settings: s.settings })), st);
   const requests = (reqs.data ?? []) as Bundle["requests"];
-  const review: ReviewStory[] = st.map((s) => ({ id: s.id, headline: s.headline, editorial_status: s.editorial_status, deleted_at: s.deleted_at, image_path: s.image_path, imageCleared: s.image_path ? (cleared[s.image_path] ?? false) : null, sourcesVerified: (sourcesByStory[s.id] ?? []).some((x) => x.verified_at) || s.source_type === "seed" || s.source_type === "admin" }));
-  return { edition: e, sections, stories: st, requests, approvals, invalidations: ((inv.data ?? []) as Invalidation[]), sourcesByStory, cleared, hash, blockers: editionBlockers(review, requests) };
+  // Only a missing table means "not enforced yet". Any other error counts as no consent, so it can never open the gate.
+  const consents = cons.error && missingFeature(cons.error) ? null : Object.fromEntries(((cons.data ?? []) as { story_id: string; note: string }[]).map((c) => [c.story_id, c.note]));
+  const personal = new Set(sections.filter((x) => x.section_key === "students" || x.section_key === "mentors").map((x) => x.id));
+  const review: ReviewStory[] = st.map((s) => ({ consentMissing: consents !== null && s.source_type !== "seed" && personal.has(s.section_id) && !(s.id in consents), id: s.id, headline: s.headline, editorial_status: s.editorial_status, deleted_at: s.deleted_at, image_path: s.image_path, imageCleared: s.image_path ? (cleared[s.image_path] ?? false) : null, sourcesVerified: (sourcesByStory[s.id] ?? []).some((x) => x.verified_at) || s.source_type === "seed" || s.source_type === "admin" }));
+  return { edition: e, sections, stories: st, requests, approvals, invalidations: ((inv.data ?? []) as Invalidation[]), sourcesByStory, cleared, hash, blockers: editionBlockers(review, requests), consents, failedItems: failed };
+}
+
+async function loadFailedItems(sb: SupabaseClient, editionId: string): Promise<Bundle["failedItems"]> {
+  const dg = await sb.from("slack_digests").select("id").eq("edition_id", editionId);
+  const ids = ((dg.data ?? []) as { id: string }[]).map((d) => d.id);
+  if (!ids.length) return [];
+  const r = await sb.from("digest_items").select("ref,attempts").eq("processing_status", "error").in("digest_row_id", ids);
+  return (r.data ?? []) as Bundle["failedItems"];
 }
 
 // ───────────────────────────── story editing ─────────────────────────────
@@ -153,6 +170,17 @@ export async function verifySource(sb: SupabaseClient, admin: AdminProfile, sour
   const { error } = await sb.from("content_sources").update({ verified_by: admin.id, verified_at: new Date().toISOString(), verification_note: note.slice(0, 500) || null }).eq("id", sourceId);
   if (error) return fail(missingFeature(error) ? PENDING_MIGRATION : "Could not verify the source.");
   return ok("Source marked as verified against the original.");
+}
+
+/** Records (or withdraws) that the person featured agreed to appear. Withdrawing also withdraws an edition approval. */
+export async function setConsent(sb: SupabaseClient, admin: AdminProfile, storyId: string, given: boolean, note: string): Promise<Result> {
+  if (admin.role !== "admin") return fail("Only full admins can record consent.");
+  if (given && note.trim().length < 3) return fail("Write who agreed and how, for example: \"Asha agreed by email on 12 January\".");
+  const { error } = given
+    ? await sb.from("story_consents").insert({ story_id: storyId, confirmed_by: admin.id, note: note.trim().slice(0, 500) })
+    : await sb.from("story_consents").delete().eq("story_id", storyId);
+  if (error) return fail(missingFeature(error) ? "This needs the proposed database migration 3f, which has not been applied yet." : "Could not save the consent.");
+  return ok(given ? "Consent recorded." : "Consent withdrawn. The edition needs a new approval.");
 }
 
 // ───────────────────────────── missing content ─────────────────────────────

@@ -1,10 +1,18 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PipelineStore } from "./pipeline.ts";
+import type { CollectStore } from "../collect/collect.ts";
+import type { ReviewStore } from "../review/review.ts";
+import type { ParsedItem } from "../slack/digest/parse-digest.ts";
 
 const REVIEW_STATES = ["draft", "draft_generated", "content_ready", "awaiting_admin_approval", "changes_requested", "approved"];
 
 /** Production store. Must be given a SERVICE-ROLE client: the three RPCs are executable by service_role only. */
-export function createSupabaseStore(sb: SupabaseClient): PipelineStore {
+export function createSupabaseStore(sb: SupabaseClient): PipelineStore & CollectStore & ReviewStore {
+  const rpc = async (name: string, args?: Record<string, unknown>) => {
+    const r = await sb.rpc(name, args);
+    if (r.error) throw new Error(`${name} failed`);
+    return r.data;
+  };
   const unwrap = <T>(r: { data: T | null; error: { message: string } | null }, what: string): T => {
     if (r.error || r.data === null) throw new Error(`${what} failed`);          // message only: never echo row contents
     return r.data;
@@ -26,6 +34,12 @@ export function createSupabaseStore(sb: SupabaseClient): PipelineStore {
     async createDrafts(p) {
       return unwrap(await sb.rpc("create_drafts", { p }), "create_drafts") as { edition_id: string; slug: string; created: number; skipped: number };
     },
+    async pendingDigests() { return (await rpc("pending_digests")) as { digest_id: string; items: ParsedItem[] }[]; },
+    async collectState() { return (await rpc("collect_state")) as Awaited<ReturnType<CollectStore["collectState"]>>; },
+    async knownSources(keys) { return (await rpc("known_sources", { p_keys: keys })) as string[]; },
+    async reviewState() { return (await rpc("review_state")) as Awaited<ReturnType<ReviewStore["reviewState"]>>; },
+    async recordCard(c) { await rpc("record_card", { p: c }); },
+    async applyClick(c) { return (await rpc("apply_review_click", { p: c })) as Awaited<ReturnType<ReviewStore["applyClick"]>>; },
     async ensureRequests(digestId) {
       return unwrap(await sb.rpc("ensure_requests", { p_digest_id: digestId }), "ensure_requests") as { request_id: string; ref: string; section_key: string; fields: string[] }[];
     },

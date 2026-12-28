@@ -40,6 +40,8 @@ Migrations live in `supabase/migrations/` (applied in order via the Supabase SQL
 
 **Data source.** `NEWSLETTER_DATA_SOURCE` = `seed` (default; also the fallback when Supabase isn't configured) or `supabase`. Switch to `supabase` only after an admin has approved and published an edition; until then the public site would show the "first edition" empty state because December is a draft.
 
+**Slack.** Monthly collection and approval buttons, both off by default: see `docs/slack-review-and-collection.md`.
+
 **Admin.** `/admin` (sign in at `/admin/login`). Drafts are previewable at `/admin/preview/<slug>` for signed-in admins only.
 
 ## Notes

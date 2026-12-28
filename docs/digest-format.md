@@ -1,5 +1,7 @@
 # MATCHA_NEWSLETTER_DIGEST_V1: format and parser rules
 
+> **Changed on 28 Dec 2026:** the app can now read `#general_mesa_squad` directly (read-only) and post approval buttons in `#newsletter-pg`, both off by default. See [slack-review-and-collection.md](slack-review-and-collection.md), which wins where the two differ.
+
 The Claude routine "Mesa Brief monthly intake and proposals" reads `#general_mesa_squad` through the Claude Slack
 connector and posts a **digest** in `#newsletter-pg`. The Matcha backend (a later phase, using the custom bot token, which
 only ever touches `#newsletter-pg`) reads that digest. This document is the contract between the two.

@@ -92,6 +92,7 @@ test("edition approval is blocked by pending stories, uncleared images, unverifi
   assert.match(editionBlockers([], [])[0], /No story has been approved/);
   assert.ok(editionBlockers([ok, { ...ok, id: "2", editorial_status: "awaiting_review" }], []).some((b) => /awaiting review/.test(b)));
   assert.ok(editionBlockers([{ ...ok, image_path: "x.jpg", imageCleared: false }], []).some((b) => /not cleared/.test(b)));
+  assert.ok(editionBlockers([{ ...ok, consentMissing: true }], []).some((b) => /no recorded consent/.test(b)));
   assert.ok(editionBlockers([{ ...ok, sourcesVerified: false }], []).some((b) => /not verified/.test(b)));
   assert.ok(editionBlockers([ok], [{ id: "r", request_status: "pending" }]).some((b) => /missing-content/.test(b)));
   assert.deepEqual(editionBlockers([ok, { ...ok, id: "3", editorial_status: "rejected" }], [{ id: "r", request_status: "resolved" }]), []);

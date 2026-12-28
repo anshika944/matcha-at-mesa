@@ -86,6 +86,13 @@ export default async function EditionAdminPage({ params, searchParams }: { param
         })}
       </ul>
 
+      {b.failedItems.length > 0 && (
+        <div role="alert" className="mt-6 rounded-2xl border border-tangerine bg-white p-4 text-sm text-deep-teal">
+          <p className="font-medium">{b.failedItems.length} item(s) could not be drafted</p>
+          <ul className="mt-1 list-disc pl-6">{b.failedItems.map((f) => <li key={f.ref}>{f.ref}: {f.attempts >= 3 ? "gave up after 3 tries, please add this story by hand" : "will be tried again on the next run"}</li>)}</ul>
+        </div>
+      )}
+
       <h2 className="mt-10 font-display text-2xl text-deep-teal">Missing-content requests ({openRequests.length} open)</h2>
       <p className="mt-1 text-xs text-muted-teal">Requests are tracked here only. Nothing is sent to Slack.</p>
       <ul className="mt-3 grid gap-3">
@@ -125,8 +132,8 @@ export default async function EditionAdminPage({ params, searchParams }: { param
         flags.slackIngest() ? (
           <form action={syncFromSlackAction} className="mt-6 max-w-xl">
             <input type="hidden" name="slug" value={slug} />
-            <Button type="submit" size="sm" variant="outlineLight">Sync from Slack (read-only)</Button>
-            <p className="mt-2 text-xs text-muted-teal">Reads #newsletter-pg only. {flags.dbIngest() ? "New digests become draft stories; thread decisions are applied." : "Dry run: nothing is saved (DB_INGEST_ENABLED is off)."}</p>
+            <Button type="submit" size="sm" variant="outlineLight">Run Slack sync now</Button>
+            <p className="mt-2 text-xs text-muted-teal">{flags.slackCollect() ? "Reads #general_mesa_squad. It never posts there, and collects each edition once, from the configured day." : "Reads digests in #newsletter-pg."} {flags.dbIngest() ? "New items become draft stories." : "Dry run: nothing is saved (DB_INGEST_ENABLED is off)."}{flags.slackReview() ? " Review messages with buttons are posted in #newsletter-pg." : ""}</p>
           </form>
         ) : <p className="mt-6 text-sm text-muted-teal">Slack sync is switched off (SLACK_INGEST_ENABLED).</p>
       )}

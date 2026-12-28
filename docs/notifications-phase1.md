@@ -1,5 +1,7 @@
 # Notifications, Phase 1 (local only)
 
+> **Changed on 28 Dec 2026:** the app can now read `#general_mesa_squad` directly (read-only) and post approval buttons in `#newsletter-pg`, both off by default. See [slack-review-and-collection.md](slack-review-and-collection.md), which wins where the two differ.
+
 **Status (2026-12-21):** built and tested LOCALLY against PGlite and a recording fake Slack. Nothing here has been applied to Supabase, nothing has been sent to Slack, no Slack permission or token has changed, no flag is on. Real Slack posting is **not wired** and needs the owner's separate approval.
 
 ## Channel policy (decided by the owner)

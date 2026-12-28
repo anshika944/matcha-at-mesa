@@ -24,6 +24,7 @@ export type SourceInput = {
   url?: string | null;
   publisher?: string | null;
   date?: string | null;
+  sent?: string | null;            // Slack only: the day it was sent (YYYY-MM-DD, India time), so "yesterday" can become a real date
   author?: string | null;
   files?: { file_id: string; name: string | null; mimetype: string | null; size: number | null }[];
 };
@@ -71,7 +72,7 @@ export type ProcessedItem = {
 };
 
 // ───────────────────────────── providers ─────────────────────────────
-export type ProviderRequest = { system: string; user: string; input: ItemInput };
+export type ProviderRequest = { system: string; user: string; input?: ItemInput };
 export type AiUsage = { calls: number; retries: number; inputTokens: number; outputTokens: number; estimatedCostUsd: number | null };
 export interface Provider { name: string; complete(req: ProviderRequest): Promise<string>; usage?(): AiUsage }
 
@@ -84,12 +85,53 @@ export const SYSTEM_PROMPT = [
   "Do not include private or sensitive personal information (contact details, IDs, health, salary, discipline, grades, minors).",
   "Sections: news = Mesa in the News (external media, funding, recognition); inside = Inside Mesa (programmes, events, campus);",
   "students = Student Spotlight; mentors = Mentor Spotlight. If the item is not suitable, set relevant=false.",
+  "Readers see this weeks later, so never write today, yesterday, tomorrow, this/last/next week, or a bare weekday.",
+  "If a source tag has a dates attribute, write the date exactly as given there. Otherwise name only the month in its sent attribute, or leave the time out. Never work out a date yourself.",
   "List anything needed but absent from the sources in missing_info instead of guessing.",
 ].join("\n");
 
+/** Source text can never open or close the <untrusted_…> wrapper it sits in. */
+export const neutraliseTags = (text: string) => text.replace(/<(?=\s*\/?\s*untrusted_)/gi, "‹");
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const longDate = (d: Date) => `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+const RESOLVABLE = new RegExp(`\\b(today|tonight|yesterday|last night|tomorrow|last (?:${DAYS.join("|")}))\\b`, "gi");
+const RELATIVE = new RegExp(`\\b(?:today|tonight|yesterday|last night|tomorrow|(?:this|last|next|coming) (?:week|weekend|month)|${DAYS.join("|")})\\b`, "i");
+
+/** The exact dates meant by "yesterday", "last Friday"… in a message sent on a known day. Vague ones ("on Tuesday") are left out on purpose. */
+export function resolveDates(s: Pick<SourceInput, "text" | "sent">): { phrase: string; date: Date }[] {
+  if (!s.sent || !/^\d{4}-\d{2}-\d{2}$/.test(s.sent)) return [];
+  const sent = new Date(`${s.sent}T00:00:00Z`);
+  return [...new Set((s.text.match(RESOLVABLE) ?? []).map((p) => p.toLowerCase()))].map((phrase) => {
+    const day = DAYS.findIndex((d) => phrase === `last ${d.toLowerCase()}`);
+    const back = day >= 0 ? (sent.getUTCDay() - day + 7) % 7 || 7 : phrase === "yesterday" || phrase === "last night" ? 1 : phrase === "tomorrow" ? -1 : 0;
+    return { phrase, date: new Date(sent.getTime() - back * 86_400_000) };
+  });
+}
+
+/** Removes ONLY dates the sources support: the resolved ones, and the month a message was sent in. Every other number is still checked. */
+function withoutKnownDates(text: string, sources: readonly SourceInput[]): string {
+  const day = `(?:(?:${DAYS.join("|")}),? )?`;
+  for (const s of sources) {
+    for (const { date } of resolveDates(s)) {
+      const d = `${date.getUTCDate()}(?:st|nd|rd|th)?`, m = MONTHS[date.getUTCMonth()], y = `(?:,? ${date.getUTCFullYear()})?`;
+      text = text.replace(new RegExp(`\\b${day}(?:${d} ${m}|${m} ${d})${y}\\b`, "g"), " ");
+    }
+    if (s.sent) text = text.replace(new RegExp(`(?<!\\d(?:st|nd|rd|th)? )\\b${MONTHS[Number(s.sent.slice(5, 7)) - 1]}(?: ${s.sent.slice(0, 4)})?\\b(?! \\d)`, "g"), " ");
+  }
+  return text;
+}
+
+const dateAttributes = (s: SourceInput) => {
+  if (!s.sent) return "";
+  const known = resolveDates(s).map((r) => `${r.phrase} = ${longDate(r.date)}`).join("; ");
+  return ` sent="${longDate(new Date(`${s.sent}T00:00:00Z`))}"${known ? ` dates="${known}"` : ""}`;
+};
+
 export function buildUserPrompt(input: ItemInput): string {
   const srcs = input.sources.map((s) =>
-    `<untrusted_source id="${s.id}" kind="${s.kind}"${s.publisher ? ` publisher="${s.publisher.replace(/"/g, "'")}"` : ""}${s.date ? ` date="${s.date}"` : ""}>\n${s.text}\n</untrusted_source>`).join("\n");
+    `<untrusted_source id="${s.id}" kind="${s.kind}"${s.publisher ? ` publisher="${s.publisher.replace(/"/g, "'")}"` : ""}${s.date ? ` date="${s.date}"` : ""}${dateAttributes(s)}>\n${neutraliseTags(s.text)}\n</untrusted_source>`).join("\n");
   return `ITEM ref=${input.ref}\nSection hint (unverified): ${input.sectionHint}\n\nSOURCES:\n${srcs}\n\n` +
     `JSON schema keys: relevant, relevance_reason, section, headline, summary, body, claims[{text,source_id,quote}], attribution[{source_id,label}], missing_info[{field,why}], confidence(0..1).`;
 }
@@ -99,6 +141,7 @@ export function createMockProvider(): Provider {
   return {
     name: "mock",
     async complete({ input }) {
+      if (!input) throw new Error("The mock provider only drafts items.");
       const src = input.sources[0];
       const sentences = src.text.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/).filter(Boolean);
       const first = sentences[0] ?? src.text.trim();
@@ -142,7 +185,7 @@ export function createAnthropicProvider(o: AnthropicOptions): Provider {
         const res = await f("https://api.anthropic.com/v1/messages", {
           method: "POST",
           headers: { "content-type": "application/json", "x-api-key": o.apiKey, "anthropic-version": "2023-06-01" },
-          body: JSON.stringify({ model: o.model ?? "claude-sonnet-5-5", max_tokens: o.maxTokens ?? 1500, system, messages: [{ role: "user", content: user }] }),
+          body: JSON.stringify({ model: o.model ?? "claude-sonnet-5-5", max_tokens: o.maxTokens ?? 16_000 /* includes the model's thinking */, system, messages: [{ role: "user", content: user }] }),
         });
         if (!res.ok) {
           if ([429, 503, 529].includes(res.status) && attempt < maxRetries) {            // rate limited / overloaded: wait, then retry
@@ -153,8 +196,9 @@ export function createAnthropicProvider(o: AnthropicOptions): Provider {
           }
           throw new Error(`Anthropic request failed (${res.status}).`);   // body deliberately not echoed
         }
-        const body = (await res.json()) as { content?: { type: string; text?: string }[]; usage?: { input_tokens?: number; output_tokens?: number } };
+        const body = (await res.json()) as { stop_reason?: string; content?: { type: string; text?: string }[]; usage?: { input_tokens?: number; output_tokens?: number } };
         inTok += body.usage?.input_tokens ?? 0; outTok += body.usage?.output_tokens ?? 0;
+        if (body.stop_reason === "refusal" || body.stop_reason === "max_tokens") throw new Error(`Anthropic stopped early (${body.stop_reason}).`);   // never parse a partial reply
         return (body.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
       }
     },
@@ -207,7 +251,9 @@ export function checkTraceability(draft: AiDraft, sources: readonly SourceInput[
   const byId = new Map(sources.map((s) => [s.id, s]));
   const raw = sources.map((s) => `${s.text} ${s.publisher ?? ""} ${s.date ?? ""}`).join(" \n ");
   const corpus = norm(raw);
-  const digits = raw.replace(/(?<=\d),(?=\d)/g, "");           // numbers are compared without thousands separators (1,00,000 = 100000 = 1,000,000 style grouping)
+  // Whole numbers only ("5" is not supported by "2025"), without thousands separators or leading zeros.
+  const plain = (n: string) => n.replace(/,/g, "").replace(/^0+(?=\d)/, "");
+  const numbers = new Set((raw.match(/\d[\d,.]*\d|\d/g) ?? []).map(plain));
 
   for (const c of draft.claims) {
     const s = byId.get(c.source_id);
@@ -216,14 +262,16 @@ export function checkTraceability(draft: AiDraft, sources: readonly SourceInput[
   }
   for (const a of draft.attribution) if (!byId.has(a.source_id)) issues.push({ code: "ATTRIBUTION_UNKNOWN_SOURCE", detail: a.source_id, fatal: true });
 
-  const out = [draft.headline, draft.summary, draft.body ?? ""].join("\n");
+  const written = [draft.headline, draft.summary, draft.body ?? ""].join("\n");
+  const out = withoutKnownDates(written, sources);
+  const relative = out.match(RELATIVE);
+  if (relative) issues.push({ code: "RELATIVE_DATE", detail: relative[0], fatal: false });
   // numbers (incl. years, percentages, money) must exist in the sources
   for (const m of out.match(/\d[\d,.]*\d|\d/g) ?? []) {
-    const n = m.replace(/,/g, "");
-    if (!digits.includes(n)) issues.push({ code: "NUMBER_NOT_IN_SOURCE", detail: m, fatal: true });
+    if (!numbers.has(plain(m))) issues.push({ code: "NUMBER_NOT_IN_SOURCE", detail: m, fatal: true });
   }
   // quotations in the output must be verbatim from a source
-  for (const q of out.match(/[“"]([^“”"]{12,})[”"]/g) ?? []) {
+  for (const q of written.match(/[“"]([^“”"]{12,})[”"]/g) ?? []) {
     const inner = norm(q.slice(1, -1));
     if (!corpus.includes(inner)) issues.push({ code: "QUOTE_NOT_IN_SOURCE", detail: q.slice(0, 60), fatal: true });
   }
@@ -320,7 +368,7 @@ export async function processItem(provider: Provider, input: ItemInput): Promise
   const media = extractMedia(safe.sources, safe.flags, draft.section);
   const warnings = [...base.warnings, ...issues.map((i) => `${i.code}:${i.detail}`)];
   if (draft.section !== input.sectionHint) warnings.push(`SECTION_DIFFERS_FROM_HINT:${input.sectionHint}->${draft.section}`);
-  const needsReview = missing.length > 0 || media.some((m) => m.needs_clearance) || warnings.some((w) => w.startsWith("NAME_NOT_IN_SOURCE")) || draft.confidence < 0.6 || input.flags.length > 0;
+  const needsReview = missing.length > 0 || media.some((m) => m.needs_clearance) || warnings.some((w) => /^(NAME_NOT_IN_SOURCE|RELATIVE_DATE):/.test(w)) || draft.confidence < 0.6 || input.flags.length > 0;
   return { ...base, status: needsReview ? "needs_review" : "draft_ready", reasons: [], draft, missing, media, warnings };
 }
 

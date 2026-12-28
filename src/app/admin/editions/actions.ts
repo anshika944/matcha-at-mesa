@@ -4,10 +4,9 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireAdmin, requireFullAdmin } from "@/lib/admin/auth";
 import {
-  clearMedia, createRequestForStory, createStory, decideEdition, decideStory, publishEdition, rollbackEdition, saveStory, updateRequest, verifySource, type Result,
+  clearMedia, createRequestForStory, createStory, decideEdition, decideStory, publishEdition, rollbackEdition, saveStory, setConsent, updateRequest, verifySource, type Result,
 } from "@/lib/workflow/service";
-import { flags } from "@/lib/flags";
-import { runIngestion, runDecisionSync } from "@/lib/pipeline/run";
+import { runAutomation } from "@/lib/pipeline/run";
 import type { RequestStatus } from "@/lib/workflow/editorial";
 
 const str = (f: FormData, k: string) => (typeof f.get(k) === "string" ? (f.get(k) as string) : "");
@@ -58,6 +57,13 @@ export async function verifySourceAction(formData: FormData) {
   done(await verifySource(sb, admin, str(formData, "sourceId"), str(formData, "note")), slug, id);
 }
 
+export async function consentAction(formData: FormData) {
+  const { sb, admin } = await requireFullAdmin();
+  const slug = str(formData, "slug"), id = str(formData, "storyId");
+  if (!slugOk(slug)) redirect("/admin");
+  done(await setConsent(sb, admin, id, str(formData, "given") === "1", str(formData, "note")), slug, id);
+}
+
 export async function createRequestAction(formData: FormData) {
   const { sb, admin } = await requireAdmin();
   const slug = str(formData, "slug");
@@ -99,16 +105,21 @@ export async function createStoryAction(formData: FormData) {
   done(r, slug);
 }
 
-/** Reads #newsletter-pg (read-only), ingests new digests and applies thread decisions. Every step is flag-gated. */
+/** Starts the same run as the scheduler. It never collects before the configured day, and every step is flag-gated. */
 export async function syncFromSlackAction(formData: FormData) {
   await requireFullAdmin();
   const slug = str(formData, "slug");
   if (!slugOk(slug)) redirect("/admin");
   let msg: string, ok = true;
   try {
-    const ing = await runIngestion();
-    const parts = [`Ingestion${ing.dryRun ? " (dry run, nothing saved)" : ""}: ${`${ing.digests.length} new digest(s) processed`}`];
-    if (flags.dbIngest() && flags.approvals()) parts.push(`Decisions: ${JSON.stringify(await runDecisionSync())}`);
+    const r = await runAutomation();
+    const parts = [r.dryRun ? "Dry run, nothing saved" : `${r.drafted} new draft(s)`];
+    if (r.collect) parts.push(`collection for ${r.collect.edition}: ${r.collect.status.replace(/_/g, " ")}`);
+    if (r.digests) parts.push(`${r.digests.accepted} new digest(s)`);
+    if (r.decisions) parts.push(`${r.decisions.applied} decision(s) applied`);
+    if (r.review) parts.push(r.review.switchedOff ? "Slack messages are switched off in the database" : `${r.review.posted} Slack message(s) posted, ${r.review.updated} updated`);
+    if (!r.ok) parts.push(`PROBLEMS: ${r.failures.join(", ").replace(/_/g, " ")}`);
+    ok = r.ok;
     msg = parts.join(" | ");
   } catch (e) {
     ok = false;

@@ -126,7 +126,7 @@ export function approvalsToInvalidate(all: readonly ApprovalRecord[], currentHas
 }
 
 // ───────────────────────────── edition approval blockers ─────────────────────────────
-export type ReviewStory = { id: string; headline: string; editorial_status: string; deleted_at: string | null; image_path: string | null; imageCleared: boolean | null; sourcesVerified: boolean };
+export type ReviewStory = { id: string; headline: string; editorial_status: string; deleted_at: string | null; image_path: string | null; imageCleared: boolean | null; sourcesVerified: boolean; /** A student or mentor story with no recorded consent. */ consentMissing?: boolean };
 export type ReviewRequest = { id: string; request_status: string };
 
 export function editionBlockers(stories: readonly ReviewStory[], requests: readonly ReviewRequest[]): string[] {
@@ -137,6 +137,7 @@ export function editionBlockers(stories: readonly ReviewStory[], requests: reado
     if (!["approved", "rejected"].includes(s.editorial_status)) out.push(`Story "${s.headline.slice(0, 50)}" is still ${s.editorial_status.replace(/_/g, " ")}.`);
     if (s.editorial_status === "approved" && s.image_path && s.imageCleared !== true) out.push(`Story "${s.headline.slice(0, 50)}" has an image that is not cleared for external use.`);
     if (s.editorial_status === "approved" && !s.sourcesVerified) out.push(`Story "${s.headline.slice(0, 50)}" has sources that are not verified.`);
+    if (s.editorial_status === "approved" && s.consentMissing) out.push(`Story "${s.headline.slice(0, 50)}" has no recorded consent from the person featured.`);
   }
   const open = requests.filter((r) => ["pending", "sent", "responded"].includes(r.request_status));
   if (open.length) out.push(`${open.length} missing-content request(s) are still open.`);

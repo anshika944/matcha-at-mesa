@@ -48,7 +48,9 @@ test("only the ingestion module imports the parser; routes, components and the S
     if (!/\.(ts|tsx|mjs|js)$/.test(file)) continue;
     if (/parse-digest/.test(readFileSync(file, "utf8"))) importers.push(rel);
   }
-  assert.deepEqual(importers, []);
+  // Direct collection (reviewed 28 Dec 2026) shares the item types and small helpers, but must never parse a digest itself.
+  assert.deepEqual(importers, ["lib/collect/collect.ts"]);
+  assert.doesNotMatch(readFileSync(join(srcRoot, "lib/collect/collect.ts"), "utf8"), /\bparseDigest\w*/);
 });
 
 test("every fixture digest id is explicitly marked unless built unmarked in memory", () => {

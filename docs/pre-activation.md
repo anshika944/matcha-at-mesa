@@ -1,5 +1,7 @@
 # Matcha at Mesa — pre-activation runbook
 
+> **Changed on 28 Dec 2026:** the app can now read `#general_mesa_squad` directly (read-only) and post approval buttons in `#newsletter-pg`, both off by default. See [slack-review-and-collection.md](slack-review-and-collection.md), which wins where the two differ.
+
 Status: **prepared, nothing activated.** No Slack message has been posted, the routine is untouched and paused, no migration is applied, no admin account exists, no AI call has been made, publishing is off.
 
 ## 1. Slack boundaries (verified in code and tests)

@@ -3,12 +3,13 @@
  *
  * Safety properties (all enforced here and tested):
  *  - Only four read methods exist. There is no function that can post, edit, delete, react, invite or join.
- *  - Every channel-scoped call is locked to the digest channel C0CN3CL9Y1Z. Any other channel id,
- *    including #general_mesa_squad, throws before a request is built.
+ *  - Every reader is locked to ONE channel. createSlackReader only accepts the digest channel C0CN3CL9Y1Z;
+ *    createSourceReader only ever reads #general_mesa_squad (direct collection, SLACK_COLLECT_ENABLED). Neither can write.
  *  - The token is passed in by the caller and never logged, returned or placed in an error message.
  *  - No imports: usable from Next server code and from plain node scripts.
  */
 export const DIGEST_CHANNEL_ID = "C0CN3CL9Y1Z";
+const SOURCE_CHANNEL_ID = "C04RK5MMX18";
 
 const READ_METHODS = ["auth.test", "conversations.history", "conversations.replies", "conversations.info"] as const;
 type ReadMethod = (typeof READ_METHODS)[number];
@@ -57,8 +58,12 @@ export type ReaderOptions = {
 export type Page<T> = { items: T[]; complete: boolean; pages: number };
 
 export function createSlackReader(opts: ReaderOptions) {
-  const channel = opts.channelId ?? DIGEST_CHANNEL_ID;
-  if (channel !== DIGEST_CHANNEL_ID) throw new Error("This reader is locked to the digest channel.");
+  if ((opts.channelId ?? DIGEST_CHANNEL_ID) !== DIGEST_CHANNEL_ID) throw new Error("This reader is locked to the digest channel.");
+  return makeReader(opts, DIGEST_CHANNEL_ID);
+}
+export function createSourceReader(opts: Omit<ReaderOptions, "channelId">) { return makeReader(opts, SOURCE_CHANNEL_ID); }
+
+function makeReader(opts: ReaderOptions, channel: string) {
   if (!opts.token || !/^xox[bp]-/.test(opts.token)) throw new Error("A Slack bot token (xoxb-…) is required.");
   const fetchImpl = (opts.fetchImpl ?? ((url, init) => fetch(url, init))) as FetchLike;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -68,8 +73,8 @@ export function createSlackReader(opts: ReaderOptions) {
 
   async function call(method: ReadMethod, params: Record<string, string | number | undefined> = {}) {
     if (!(READ_METHODS as readonly string[]).includes(method)) throw new Error(`Method not allowed: ${method}`);
-    if (typeof params.channel === "string" && params.channel !== DIGEST_CHANNEL_ID) {
-      throw new Error("Refusing to call Slack for a channel other than the digest channel.");
+    if (typeof params.channel === "string" && params.channel !== channel) {
+      throw new Error("Refusing to call Slack for a channel other than the one this reader is locked to.");
     }
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") qs.set(k, String(v));

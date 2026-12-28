@@ -1,8 +1,8 @@
 /**
  * The only Slack channels this project knows about, in one place.
  *  - #newsletter-pg: where digests are read from and where (later, once approved) notifications are posted.
- *  - #general_mesa_squad: the staff channel the Claude routine reads through ITS OWN connector. This project must never
- *    read it, write to it, or address anything to it. It appears here only so code can REFUSE it by name.
+ *  - #general_mesa_squad: the staff channel stories come from. Only createSourceReader (client.ts, read-only) may read it, for
+ *    direct collection. Nothing may ever be posted or addressed to it: the asserts below REFUSE it by name.
  */
 export const DIGEST_CHANNEL_ID = "C0CN3CL9Y1Z";
 export const SOURCE_CHANNEL_ID = "C04RK5MMX18";
