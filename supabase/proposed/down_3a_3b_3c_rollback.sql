@@ -1,6 +1,20 @@
 -- ROLLBACK for migrations 3c, 3b, 3a (run the sections you need, newest first). Tested in PGlite only (src/lib/db-testing/__tests__/rollback.test.mjs); NOT
 -- tested on real Supabase. Read before running. Section 3a LOSES any digest data
 -- ingested after 3a; take a backup first if real digests exist.
+--
+-- ORDER (M10): newest first.  3g -> 3f -> 3e -> 3d -> this script.  This script refuses to run while any later migration is still applied,
+-- so it cannot fail half way on a dependent table.  Rows with request_status = 'resolved' (written by 3e) no longer block it: after
+--     set app.confirm_backup = 'yes';
+-- they are copied to public.rollback_resolved_requests_backup and returned to 'responded'.
+
+begin;
+do $$ begin
+  if to_regclass('public.slack_outbox') is not null or to_regclass('public.request_responses') is not null
+     or to_regclass('public.consent_attestations') is not null or to_regclass('public.attestation_events') is not null then
+    raise exception 'a later migration (3d, 3e, 3f or 3g) is still applied: roll those back first, newest first (3g, 3f, 3e, 3d), then run this script';
+  end if;
+end $$;
+commit;
 
 -- ── Undo 3c: restore the two (always-NULL) columns ─────────────────────────────────────────
 begin;
@@ -57,8 +71,22 @@ commit;
 begin;
 do $$ begin
   if exists (select 1 from public.story_approvals where admin_id is null) then raise exception 'slack-only approvals exist; cannot restore NOT NULL'; end if;
-  if exists (select 1 from public.missing_content_requests where request_status = 'resolved') then raise exception 'resolved missing-content requests exist; cannot restore the old status list'; end if;
+  if exists (select 1 from public.missing_content_requests where request_status = 'resolved')
+     and coalesce(current_setting('app.confirm_backup', true), '') <> 'yes' then
+    raise exception 'resolved missing-content requests exist: take a backup, then  set app.confirm_backup = ''yes'';  and re-run (they are kept in rollback_resolved_requests_backup and returned to responded)';
+  end if;
   if exists (select 1 from public.newsletter_editions where status in ('approved','published') and approved_by is null) then raise exception 'editions approved via Slack exist; cannot restore the old CHECK'; end if;
+end $$;
+do $$ begin
+  if exists (select 1 from public.missing_content_requests where request_status = 'resolved') then
+    create table if not exists public.rollback_resolved_requests_backup as
+      select id, edition_id, request_status, resolved_by, resolved_at, resolution_note, now() as backed_up_at
+      from public.missing_content_requests where false;
+    insert into public.rollback_resolved_requests_backup (id, edition_id, request_status, resolved_by, resolved_at, resolution_note)
+      select id, edition_id, request_status, resolved_by, resolved_at, resolution_note from public.missing_content_requests where request_status = 'resolved';
+    alter table public.rollback_resolved_requests_backup enable row level security;
+    update public.missing_content_requests set request_status = 'responded' where request_status = 'resolved';
+  end if;
 end $$;
 alter table public.content_sources drop column if exists digest_source_id, drop column if exists verified_by, drop column if exists verified_at, drop column if exists verification_note;
 drop trigger if exists approvals_guard on public.story_approvals;

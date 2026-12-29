@@ -1,7 +1,7 @@
 -- ════════════════════════════════════════════════════════════════════════════════════════
--- PROPOSED migration 3g — names of the people who posted, and rewriting a story after "Needs changes".
+-- PROPOSED migration 3k: names of the people who posted, and rewriting a story after "Needs changes".
 --
--- STATUS: NOT APPLIED to any real database. Tested in PGlite after 1, 2, 3a, 3b, 3d, 3e, 3f (and with 3c). Requires 3f.
+-- STATUS: NOT APPLIED to any real database. Tested in PGlite after 1, 2, 3a, 3b, 3d, 3e, 3f, 3g, 3j (and with 3c). Requires 3j.
 --
 --   * Sources and review cards show the poster's name instead of a Slack id (the id stays in digest_item_sources).
 --   * An approver's change request is applied to the story ONCE, as a new version that needs a new approval. The text it replaces is
@@ -9,7 +9,7 @@
 -- ════════════════════════════════════════════════════════════════════════════════════════
 begin;
 do $$ begin
-  if to_regclass('public.slack_cards') is null then raise exception 'migration 3g requires 3f to be applied first'; end if;
+  if to_regclass('public.slack_cards') is null then raise exception 'migration 3k requires 3j to be applied first'; end if;
 end $$;
 
 -- 1. Names -------------------------------------------------------------------------------------
@@ -87,7 +87,7 @@ language sql security definer set search_path = '' as $$
     from public.story_approvals a join public.newsletter_stories st on st.id = a.story_id where a.id = p_approval;
 $$;
 
--- 3. review_state(): as in 3f, plus authors and rewrite per story. The 3f version is kept as review_state_base for the rollback. ------
+-- 3. review_state(): as in 3j, plus authors and rewrite per story. The 3j version is kept as review_state_base for the rollback. ------
 alter function public.review_state() rename to review_state_base;
 create function public.review_state() returns jsonb
 language sql stable security definer set search_path = '' as $$

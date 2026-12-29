@@ -10,6 +10,7 @@ import { handleInteraction } from "../../review/review.ts";
 import { handleSetup, showHome } from "../../review/setup-home.ts";
 import { createReviewSlack } from "../../slack/review-client.ts";
 import * as svc from "../../workflow/service.ts";
+import * as att from "../../workflow/attestations.ts";
 import { runAutomationWith } from "../automation.ts";
 
 process.env.FEATURE_APPROVALS = "1";
@@ -43,10 +44,11 @@ function fakeClaude() {
     } };
   return p;
 }
-async function setup({ switches = true } = {}) {
-  const db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e", "p3f", "p3g", "p3h"]);
+async function setup({ switches = true, unlocked = true } = {}) {
+  const db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e", "p3f", "p3g", "p3j", "p3k", "p3l"]);
   const people = { nidhi: await addAdmin(db, { role: "admin", slack: NIDHI, name: "Nidhi" }), anshika: await addAdmin(db, { role: "admin", slack: ANSHIKA, name: "Anshika" }) };
-  await db.query("update public.automation_settings set enabled = $1, notifications_enabled = $1, collect_day = 20 where id = 1", [switches]);
+  await db.query("update public.automation_settings set enabled = $1, notifications_enabled = $1, approvals_enabled = $1, collect_day = 20 where id = 1", [switches]);
+  if (unlocked) await db.query("update public.protected_editions set unlocked = true where slug = 'january-2027'");
   const store = pgliteStore(db, { pending: true });
   const post = fakeSlackPost();
   const slack = createReviewSlack({ token: "xoxb-test-token", fetchImpl: post.fetchImpl });
@@ -71,7 +73,9 @@ async function setup({ switches = true } = {}) {
   const setupDeps = { store, baseUrl: o.baseUrl, sleep: o.sleep, slackFor: (channel) => createReviewSlack({ token: "xoxb-test-token", channel, fetchImpl: post.fetchImpl }), access: async (c) => (c === "C0NOTJOINED" ? "not_in_channel" : null) };
   const home = () => post.calls.filter((c) => c.url.endsWith("views.publish")).at(-1).body;
   const save = async (values, user = NIDHI, action_id = "setup_save") => { await handleSetup({ type: "block_actions", user: { id: user }, view: { type: "home", state: { values } }, actions: [{ action_id }] }, setupDeps).work(); return JSON.stringify(home()); };
-  return { db, store, post, setupDeps, home, save, ai, source, run, nidhi, one, cards, buttons, click };
+  /** What a full admin does on the dashboard's Consent page. */
+  const consent = async (storyId) => { const r = await att.attestConsent(nidhi.sb, nidhi.admin, { storyId, kind: "student_consent", scope: "name_only", use: "newsletter", person: "Orchard glacier", attribution: "one of our students", evidence: "signed form on file, ref A1" }); assert.equal(r.ok, true, r.error); };
+  return { db, store, post, setupDeps, consent, home, save, ai, source, run, nidhi, one, cards, buttons, click };
 }
 const approveOf = (w, kind, i = 0) => w.buttons().filter((b) => b.action_id === "review_approved" && b.parsed.kind === kind)[i];
 
@@ -173,9 +177,13 @@ test("clicks: only approvers, only the version on screen, reasons required, and 
   assert.equal(await story(student.parsed.target), "changes_requested");
   assert.equal((await w.one("select comments c from public.story_approvals where story_id=$1", [student.parsed.target])).c, "Add the name of the prize");
   const yes = w.buttons().find((b) => b.action_id === "review_approved" && b.parsed.target === student.parsed.target);
-  assert.match(yes.confirm.text.text, /has agreed to appear/);
+  assert.match(yes.confirm.text.text, /does not record consent/);
   await w.click(yes, ANSHIKA);
-  assert.equal((await w.one("select confirmed_by_slack u from public.story_consents where story_id=$1", [student.parsed.target])).u, ANSHIKA);
+  assert.equal((await w.one("select count(*)::int c from public.consent_attestations")).c, 0, "a Slack click never records consent");
+  assert.equal(approveOf(w, "edition"), undefined, "no final button before the consent is recorded");
+  assert.match(JSON.stringify(w.cards()), /no recorded student consent.*\/admin\/editions\/january-2027\/consent\|/s);
+  await w.consent(student.parsed.target);
+  await w.run();
 
   const final = approveOf(w, "edition");
   assert.ok(final, "the final button appears once nothing is left");
@@ -194,29 +202,57 @@ test("LOOPHOLE 3: a typed approval refused once can never apply later", async ()
   const typed = () => w.one("select public.apply_slack_decision($1,$2,'1700000099.000001',$3,'approved','', clock_timestamp()) r", [CH, root_ts, NIDHI]).then((x) => x.r);
   assert.equal((await typed()).reason, "blocked");
   for (const i of [0, 0]) await w.click(approveOf(w, "story", i));
+  await w.consent(await studentId(w));
+  await w.run();
   assert.ok(approveOf(w, "edition"), "nothing blocks it any more");
   assert.equal((await typed()).reason, "refused_earlier");
 });
 
-test("LOOPHOLE 4: a student story needs recorded consent in the dashboard too, and withdrawing it reopens the edition", async () => {
+test("CONSENT: an edition approved in the dashboard needs the recorded consent, and withdrawing it reopens the edition", async () => {
   const w = await setup();
   await w.run();
-  let b = await svc.loadBundle(w.nidhi.sb, "january-2027");
+  const status = async () => (await w.one("select status s from public.newsletter_editions where slug='january-2027'")).s;
+  const b = await svc.loadBundle(w.nidhi.sb, "january-2027");
   for (const s of b.stories) {
     for (const src of b.sourcesByStory[s.id] ?? []) await svc.verifySource(w.nidhi.sb, w.nidhi.admin, src.id, "ok");
     assert.equal((await svc.decideStory(w.nidhi.sb, w.nidhi.admin, s.id, "approved", "")).ok, true);
   }
-  b = await svc.loadBundle(w.nidhi.sb, "january-2027");
-  assert.deepEqual(b.blockers.filter((x) => !/no recorded consent/.test(x)), []);
-  assert.equal(b.blockers.length, 1);
-  assert.match((await svc.decideEdition(w.nidhi.sb, w.nidhi.admin, "january-2027", "approved", "")).error, /Cannot approve yet/);
-  await assert.rejects(w.db.query("update public.newsletter_editions set status = 'approved', approved_by = $1 where slug='january-2027'", [w.nidhi.admin.id]), /cannot approve: .*consent/, "the database refuses it as well");
-  const student = b.stories.find((s) => b.blockers[0].includes(s.headline.slice(0, 50)));
-  assert.equal((await svc.setConsent(w.nidhi.sb, w.nidhi.admin, student.id, true, "")).ok, false);
-  assert.equal((await svc.setConsent(w.nidhi.sb, w.nidhi.admin, student.id, true, "Agreed by email")).ok, true);
-  assert.equal((await svc.decideEdition(w.nidhi.sb, w.nidhi.admin, "january-2027", "approved", "")).ok, true);
-  assert.equal((await svc.setConsent(w.nidhi.sb, w.nidhi.admin, student.id, false, "")).ok, true);
-  assert.notEqual((await w.one("select status s from public.newsletter_editions where slug='january-2027'")).s, "approved");
+  const approve = () => svc.decideEdition(w.nidhi.sb, w.nidhi.admin, "january-2027", "approved", "");
+  assert.match((await approve()).error, /no recorded student consent/, "the database refuses it");
+  await w.consent(await studentId(w));
+  assert.equal((await approve()).ok, true);
+  assert.equal(await status(), "approved");
+  const { id } = await w.one("select id from public.consent_attestations");
+  assert.equal((await att.revokeConsent(w.nidhi.sb, w.nidhi.admin, id, "asked to be left out")).ok, true);
+  assert.notEqual(await status(), "approved");
+});
+
+test("CONSENT: a rewrite that changes who the story describes asks for the consent again", async () => {
+  const w = await setup();
+  await w.run();
+  const id = await studentId(w);
+  await w.consent(id);
+  const state = async () => (await w.one("select public.attestation_review(id)->>'state' s from public.consent_attestations")).s;
+  assert.equal(await state(), "valid");
+  w.ai.rewrite = () => answer();
+  await w.click(buttonFor(w, id, "changes_requested"), ANSHIKA, "Name the student: Asha Rao", () => w.ai);
+  assert.equal(await state(), "requires_review");
+});
+
+test("GATES: a locked edition stops the run before the paid selection; approvals switched off refuse a click in plain words", async () => {
+  const w = await setup({ unlocked: false });
+  const r = await w.run();
+  assert.deepEqual([r.ok, r.failures, r.collect.status, w.source.reads, w.ai.prompts.length], [false, ["edition_locked"], "edition_locked", 0, 0]);
+  await w.db.exec("update public.protected_editions set unlocked = true where slug = 'january-2027'");
+  assert.equal((await w.run()).ok, true, "the next run collects once it is unlocked");
+
+  await w.db.exec("update public.automation_settings set approvals_enabled = false");
+  const b = approveOf(w, "story", 0);
+  await w.click(b);
+  assert.equal((await w.one("select editorial_status s from public.newsletter_stories where id=$1", [b.parsed.target])).s, "draft");
+  assert.match(w.post.calls.filter((c) => c.url.endsWith("chat.postEphemeral")).at(-1).body.text, /switched off/);
+  await w.click(w.buttons().find((x) => x.action_id === "review_rejected" && x.parsed.target === b.parsed.target), NIDHI, "Not for this month");
+  assert.equal((await w.one("select editorial_status s from public.newsletter_stories where id=$1", [b.parsed.target])).s, "rejected", "leaving a story out is always possible");
 });
 
 const answer = (over = {}) => JSON.stringify({ relevant: true, relevance_reason: "ok", section: "students", headline: "Asha Rao wins the regional compass prize", summary: "Asha Rao, a Mesa student, won the regional compass prize.", body: null,
@@ -377,6 +413,8 @@ for (const when of ["before the collection", "during a review"]) test(`CHANNELS:
   await press(open[0], CH);
   assert.equal(fresh().filter((b) => b.parsed.kind === "story").length, open.length, "buttons left in the old channel do nothing");
   for (const b of open) await press(b);
+  await w.consent(await studentId(w));
+  await w.run({ slack });
   await press(fresh().find((b) => b.parsed.kind === "edition"));
   assert.equal((await w.one("select status s from public.newsletter_editions where slug='january-2027'")).s, "approved");
   await assert.rejects(w.store.recordCard({ kind: "root", target: "7f3b1c52-6f0e-4b43-9d0f-0a4f8f6f2c11", channel: CH, ts: "1800000001.000100", signature: "x" }), /not the approval channel/);

@@ -3,18 +3,32 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AdminProfile } from "../admin/auth.ts";
 import { flags } from "../flags.ts";
 import {
-  buildMissingContentRequest, canApprove, canEditStory, canPublish, canRollback, canTransition, contentHash, editionBlockers, evaluateDecision,
+  approvalState, buildMissingContentRequest, canApprove, canEditStory, canPublish, canRollback, canTransition, contentHash, editionBlockers, evaluateDecision,
   pickWithdrawTarget, storyContentHash, type Actor, type ApprovalRecord, type Invalidation, type RequestStatus, type ReviewStory,
 } from "./editorial.ts";
 
 /** All editorial DB work for the admin dashboard. Runs with the SIGNED-IN admin's session, so RLS and the DB triggers still apply. */
 export type Result = { ok: true; message: string } | { ok: false; error: string };
 const fail = (error: string): Result => ({ ok: false, error });
+/** A database refusal, shortened and stripped of anything that is not plain text, for an admin-facing message. */
+const dbReason = (e: { message?: string } | null | undefined) => String(e?.message ?? "").replace(/[^\x20-\x7e]/g, " ").slice(0, 200);
+/**
+ * An approval is recorded BEFORE the status change (the database requires it). If the status change is then refused (for example missing consent),
+ * the approval must not stay behind as a valid decision: it would make the next attempt fail with "already decided" even after the gap is fixed.
+ * So it is withdrawn by recording an invalidation, which keeps the history and removes its effect.
+ */
+async function withdrawApproval(sb: SupabaseClient, approvalId: string | undefined) {
+  if (!approvalId) return;
+  await sb.from("approval_invalidations").insert({ approval_id: approvalId, reason: "withdrawn" });
+}
 const ok = (message: string): Result => ({ ok: true, message });
 
 export const toActor = (a: AdminProfile): Actor => ({ adminId: a.id, role: a.role, slackUserId: a.slack_user_id });
 const missingFeature = (e: { message?: string; code?: string } | null) =>
   e && (e.code === "42703" || e.code === "42P01" || e.code === "PGRST204" || e.code === "PGRST205" || /column|relation|schema cache/i.test(e.message ?? ""));
+/** The database function does not exist (PostgREST PGRST202, Postgres 42883): the migration that adds it has not been applied. */
+const functionMissing = (e: { message?: string; code?: string } | null) =>
+  !!e && (e.code === "PGRST202" || e.code === "42883" || /could not find the function|function .* does not exist/i.test(e.message ?? ""));
 const PENDING_MIGRATION = "This needs the proposed database migration 3, which has not been applied yet.";
 
 type StoryRow = {
@@ -31,8 +45,6 @@ export type Bundle = {
   approvals: (ApprovalRecord & { comments: string | null; channel: string })[];
   invalidations: Invalidation[]; sourcesByStory: Record<string, Record<string, unknown>[]>;
   cleared: Record<string, boolean>; hash: string; blockers: string[];
-  /** Story id -> how consent was given. Null until migration 3f is applied (the database does not require it before then either). */
-  consents: Record<string, string> | null;
   /** Items the AI could not draft. After three tries they are left for a person. */
   failedItems: { ref: string; attempts: number }[];
 };
@@ -49,11 +61,10 @@ export async function loadBundle(sb: SupabaseClient, slug: string): Promise<Bund
   ]);
   const st = (stories.data ?? []) as unknown as StoryRow[];
   const ids = st.map((s) => s.id);
-  const [storyApps, srcs, media, cons, failed] = await Promise.all([
+  const [storyApps, srcs, media, failed] = await Promise.all([
     ids.length ? sb.from("story_approvals").select("*").in("story_id", ids).order("created_at", { ascending: false }) : Promise.resolve({ data: [] as unknown[] }),
     ids.length ? sb.from("content_sources").select("*").in("story_id", ids) : Promise.resolve({ data: [] as unknown[] }),
     sb.from("media_assets").select("path,cleared_for_external_use").in("path", st.map((s) => s.image_path).filter((p): p is string => !!p)),
-    sb.from("story_consents").select("story_id,note").in("story_id", ids),
     loadFailedItems(sb, e.id),
   ]);
   const approvals = [...((apps.data ?? []) as unknown[]), ...((storyApps.data ?? []) as unknown[])] as Bundle["approvals"];
@@ -65,11 +76,8 @@ export async function loadBundle(sb: SupabaseClient, slug: string): Promise<Bund
   const sections = (secs.data ?? []) as unknown as SectionRow[];
   const hash = contentHash(e, sections.map((s) => ({ id: s.id, section_key: s.section_key, settings: s.settings })), st);
   const requests = (reqs.data ?? []) as Bundle["requests"];
-  // Only a missing table means "not enforced yet". Any other error counts as no consent, so it can never open the gate.
-  const consents = cons.error && missingFeature(cons.error) ? null : Object.fromEntries(((cons.data ?? []) as { story_id: string; note: string }[]).map((c) => [c.story_id, c.note]));
-  const personal = new Set(sections.filter((x) => x.section_key === "students" || x.section_key === "mentors").map((x) => x.id));
-  const review: ReviewStory[] = st.map((s) => ({ consentMissing: consents !== null && s.source_type !== "seed" && personal.has(s.section_id) && !(s.id in consents), id: s.id, headline: s.headline, editorial_status: s.editorial_status, deleted_at: s.deleted_at, image_path: s.image_path, imageCleared: s.image_path ? (cleared[s.image_path] ?? false) : null, sourcesVerified: (sourcesByStory[s.id] ?? []).some((x) => x.verified_at) || s.source_type === "seed" || s.source_type === "admin" }));
-  return { edition: e, sections, stories: st, requests, approvals, invalidations: ((inv.data ?? []) as Invalidation[]), sourcesByStory, cleared, hash, blockers: editionBlockers(review, requests), consents, failedItems: failed };
+  const review: ReviewStory[] = st.map((s) => ({ id: s.id, headline: s.headline, editorial_status: s.editorial_status, deleted_at: s.deleted_at, image_path: s.image_path, imageCleared: s.image_path ? (cleared[s.image_path] ?? false) : null, sourcesVerified: (sourcesByStory[s.id] ?? []).some((x) => x.verified_at) || s.source_type === "seed" || s.source_type === "admin" }));
+  return { edition: e, sections, stories: st, requests, approvals, invalidations: ((inv.data ?? []) as Invalidation[]), sourcesByStory, cleared, hash, blockers: editionBlockers(review, requests), failedItems: failed };
 }
 
 async function loadFailedItems(sb: SupabaseClient, editionId: string): Promise<Bundle["failedItems"]> {
@@ -127,11 +135,11 @@ export async function decideStory(sb: SupabaseClient, admin: AdminProfile, story
   const inv = ids.length ? await sb.from("approval_invalidations").select("approval_id,reason").in("approval_id", ids) : { data: [] };
   const out = evaluateDecision({ decision, scope: "story", targetId: storyId, actor: toActor(admin), currentHash: hash, existing: (existing ?? []) as ApprovalRecord[], invalidations: (inv.data ?? []) as Invalidation[], now: new Date(), comment });
   if (!out.ok) return fail(out.message);
-  const ins = await sb.from("story_approvals").insert({ ...out.record, channel: "dashboard" });
-  if (ins.error) return fail(missingFeature(ins.error) ? PENDING_MIGRATION : "The decision could not be recorded.");
+  const ins = await sb.from("story_approvals").insert({ ...out.record, channel: "dashboard" }).select("id").single();
+  if (ins.error) return fail(missingFeature(ins.error) ? PENDING_MIGRATION : "The decision could not be recorded: " + dbReason(ins.error));
   const status = decision === "approved" ? "approved" : decision === "rejected" ? "rejected" : "changes_requested";
   const upd = await sb.from("newsletter_stories").update({ editorial_status: status }).eq("id", storyId);
-  if (upd.error) return fail("Decision recorded but the story status could not be updated.");
+  if (upd.error) { await withdrawApproval(sb, (ins.data as { id?: string } | null)?.id); return fail("The story status could not be updated, so the decision was withdrawn. You can try again. " + dbReason(upd.error)); }
   return ok(`Story ${status.replace("_", " ")}.`);
 }
 
@@ -145,13 +153,25 @@ export async function decideEdition(sb: SupabaseClient, admin: AdminProfile, slu
   if (!gate.ok) return fail(gate.message);
   if (decision === "approved" && b.blockers.length) return fail("Cannot approve yet: " + b.blockers[0] + (b.blockers.length > 1 ? ` (+${b.blockers.length - 1} more)` : ""));
   const edApprovals = b.approvals.filter((a) => a.edition_id === b.edition.id && a.story_id === null);
+  // Recovery: a valid approval for this exact content exists but the status change never happened (a crash or a refusal between the two steps).
+  // Finish the status change instead of reporting "already decided". The database gate still decides whether it is allowed.
+  const pending = decision === "approved" && b.edition.status !== "approved"
+    ? edApprovals.find((a) => a.action === "approved" && approvalState(a, b.hash, b.invalidations, new Date(), b.edition.content_version ?? null) === "valid") : undefined;
+  if (pending) {
+    const fin = await sb.from("newsletter_editions").update({ status: "approved", approved_by: admin.id }).eq("id", b.edition.id);
+    if (fin.error) { await withdrawApproval(sb, pending.id); return fail("The database refused to approve the edition, so the decision was withdrawn: " + dbReason(fin.error)); }
+    return ok("Edition approved. It is NOT published.");
+  }
   const out = evaluateDecision({ decision, scope: "edition", targetId: b.edition.id, actor: toActor(admin), currentHash: b.hash, currentVersion: b.edition.content_version ?? null, existing: edApprovals, invalidations: b.invalidations, now: new Date(), comment });
   if (!out.ok) return fail(out.message);
-  const ins = await sb.from("story_approvals").insert({ ...out.record, channel: "dashboard" });
-  if (ins.error) return fail(missingFeature(ins.error) ? PENDING_MIGRATION : "The decision could not be recorded.");
+  const ins = await sb.from("story_approvals").insert({ ...out.record, channel: "dashboard" }).select("id").single();
+  if (ins.error) return fail(missingFeature(ins.error) ? PENDING_MIGRATION : "The decision could not be recorded: " + dbReason(ins.error));
   const next = decision === "approved" ? { status: "approved", approved_by: admin.id } : { status: "changes_requested" };
   const upd = await sb.from("newsletter_editions").update(next).eq("id", b.edition.id);
-  if (upd.error) return fail("Decision recorded but the edition status could not be updated.");
+  if (upd.error) {
+    if (decision === "approved") await withdrawApproval(sb, (ins.data as { id?: string } | null)?.id);
+    return fail((decision === "approved" ? "The database refused to approve the edition, so the decision was withdrawn: " : "The edition status could not be updated: ") + dbReason(upd.error));
+  }
   return ok(decision === "approved" ? "Edition approved. It is NOT published." : "Edition sent back for changes.");
 }
 
@@ -170,17 +190,6 @@ export async function verifySource(sb: SupabaseClient, admin: AdminProfile, sour
   const { error } = await sb.from("content_sources").update({ verified_by: admin.id, verified_at: new Date().toISOString(), verification_note: note.slice(0, 500) || null }).eq("id", sourceId);
   if (error) return fail(missingFeature(error) ? PENDING_MIGRATION : "Could not verify the source.");
   return ok("Source marked as verified against the original.");
-}
-
-/** Records (or withdraws) that the person featured agreed to appear. Withdrawing also withdraws an edition approval. */
-export async function setConsent(sb: SupabaseClient, admin: AdminProfile, storyId: string, given: boolean, note: string): Promise<Result> {
-  if (admin.role !== "admin") return fail("Only full admins can record consent.");
-  if (given && note.trim().length < 3) return fail("Write who agreed and how, for example: \"Asha agreed by email on 12 January\".");
-  const { error } = given
-    ? await sb.from("story_consents").insert({ story_id: storyId, confirmed_by: admin.id, note: note.trim().slice(0, 500) })
-    : await sb.from("story_consents").delete().eq("story_id", storyId);
-  if (error) return fail(missingFeature(error) ? "This needs the proposed database migration 3f, which has not been applied yet." : "Could not save the consent.");
-  return ok(given ? "Consent recorded." : "Consent withdrawn. The edition needs a new approval.");
 }
 
 // ───────────────────────────── missing content ─────────────────────────────
@@ -217,6 +226,12 @@ export async function publishEdition(sb: SupabaseClient, admin: AdminProfile, sl
     editionApprovals: b.approvals.filter((a) => a.edition_id === b.edition.id && a.story_id === null), invalidations: b.invalidations, now: new Date(),
   });
   if (!check.ok) return fail(check.message);
+  // With migration 3f the database publishes in ONE step: publish_edition() records the event and changes the status together, and refuses
+  // when publishing is switched off in the database. Clients can no longer write publish_events or set 'published' directly.
+  const viaDb = await sb.rpc("publish_edition", { p_edition: b.edition.id, p_note: `content ${b.hash.slice(0, 12)}` });
+  if (!viaDb.error) return ok("Published. Set NEWSLETTER_DATA_SOURCE=supabase for the public site to read it.");
+  if (!functionMissing(viaDb.error)) return fail("Publishing was refused by the database: " + String(viaDb.error.message).slice(0, 160));
+  // Migration 3f is not applied yet: the earlier two-step path (it is refused by the database as soon as 3f exists).
   const { data: current } = await sb.from("newsletter_editions").select("id").eq("status", "published").limit(1).maybeSingle();
   // Audit FIRST: if the audit row cannot be written, nothing is published.
   const audit = await sb.from("publish_events").insert({ edition_id: b.edition.id, action: "publish", admin_id: admin.id, previous_edition_id: current?.id ?? null, note: `content ${b.hash.slice(0, 12)}` });

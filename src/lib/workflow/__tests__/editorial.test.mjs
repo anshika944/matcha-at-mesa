@@ -92,7 +92,6 @@ test("edition approval is blocked by pending stories, uncleared images, unverifi
   assert.match(editionBlockers([], [])[0], /No story has been approved/);
   assert.ok(editionBlockers([ok, { ...ok, id: "2", editorial_status: "awaiting_review" }], []).some((b) => /awaiting review/.test(b)));
   assert.ok(editionBlockers([{ ...ok, image_path: "x.jpg", imageCleared: false }], []).some((b) => /not cleared/.test(b)));
-  assert.ok(editionBlockers([{ ...ok, consentMissing: true }], []).some((b) => /no recorded consent/.test(b)));
   assert.ok(editionBlockers([{ ...ok, sourcesVerified: false }], []).some((b) => /not verified/.test(b)));
   assert.ok(editionBlockers([ok], [{ id: "r", request_status: "pending" }]).some((b) => /missing-content/.test(b)));
   assert.deepEqual(editionBlockers([ok, { ...ok, id: "3", editorial_status: "rejected" }], [{ id: "r", request_status: "resolved" }]), []);
@@ -167,4 +166,14 @@ test("contentHash ignores status, version and timestamps even when a whole datab
   const row = { ...base, status: "approved", content_version: 7, updated_at: "2027-01-01", approved_by: "x", approved_at: "2027-01-02", content_changed_at: "2027-01-03" };
   assert.equal(contentHash(row, [], []), a);
   assert.notEqual(contentHash({ ...base, title: "T2" }, [], []), a);
+});
+
+test("Phase 5: an expired request still blocks approval (as in migration 3f) until a person re-opens or cancels it", () => {
+  const ok = { id: "1", headline: "H", editorial_status: "approved", deleted_at: null, image_path: null, imageCleared: null, sourcesVerified: true };
+  assert.deepEqual(editionBlockers([ok], [{ id: "r", request_status: "cancelled" }]), []);
+  assert.match(editionBlockers([ok], [{ id: "r", request_status: "expired" }])[0], /1 missing-content request\(s\) are still open/);
+  assert.equal(canTransition("expired", "cancelled"), true);
+  assert.equal(canTransition("expired", "pending"), true);
+  assert.equal(canTransition("expired", "resolved"), false);
+  assert.equal(canTransition("cancelled", "pending"), false);
 });

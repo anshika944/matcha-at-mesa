@@ -1,14 +1,14 @@
 // DASHBOARD service-layer tests (Phase 3) against PGlite: real migrations incl. 3d/3e, the signed-in admin session, the real revisions.ts code. No Supabase, Slack or network.
 import test, { before } from "node:test";
 import assert from "node:assert/strict";
-import { freshDb, addAdmin } from "../harness.mjs";
+import { freshDb, addAdmin, sampleSlot } from "../harness.mjs";
 
 const NIDHI = "U0B2DH0MZ2A", ANSHIKA = "U0C3CJ4NT52", CH = "C0CN3CL9Y1Z";
 let db, adminA, editor, n = 0;
 const svc = async (q, p = []) => { await db.exec("set role service_role"); try { return (await db.query(q, p)).rows; } finally { await db.exec("reset role"); } };
 
 before(async () => {
-  db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e"]);
+  db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e"], { sample: true });
   adminA = await addAdmin(db, { role: "admin", slack: ANSHIKA, name: "Anshika" });
   await addAdmin(db, { role: "admin", slack: NIDHI, name: "Nidhi" });
   editor = await addAdmin(db, { role: "editor", slack: null, name: "Editor" });
@@ -17,17 +17,17 @@ before(async () => {
 /** An edition with a drafted digest, ONE story that needs the given fields, a request and a SENT outbox message (slack ts 1800000001.000100). */
 async function world({ fields = ["publisher", "link"], edStatus = "draft_generated", storyStatus = "draft", december = false } = {}) {
   n++;
-  const year = 2040 + n, mo = 1, s = `january-${year}`;
+  const { year, mo, mm, slug: s } = sampleSlot(n);
   const ed = (await svc("insert into public.newsletter_editions (title, slug, month, year, status) values ($1,$2,$3,$4,'draft') returning id", [`T ${s}`, s, mo, year]))[0];
   const sec = (await svc("select id from public.newsletter_sections where edition_id=$1 and section_key='news'", [ed.id]))[0].id;
   const st = (await svc(`insert into public.newsletter_stories (edition_id, section_id, story_type, headline, short_description, full_content, source_type, editorial_status, content_origin, display_order, missing_info)
     values ($1,$2,'news','Original headline','Original summary text here.','Original body','slack',$3,'ai_generated',1,$4) returning id`,
     [ed.id, sec, storyStatus, JSON.stringify(fields.map((f) => ({ field: f, why: "x", origin: "rule" })))]))[0].id;
-  const digestId = `MBD-${year}-01-${year}0101`, root = `18${String(n).padStart(8, "0")}.000100`;
+  const digestId = `MBD-${year}-${mm}-${year}${mm}01`, root = `18${String(n).padStart(8, "0")}.000100`;
   await svc("insert into public.slack_digests (digest_id, edition_key, edition_id, channel_id, root_ts, poster_user_id, poster_app_id, header, ingest_status) values ($1,$2,$3,$4,$5,'U0ARV4NN000','A08SF47R6P4','{}'::jsonb,'drafted')",
-    [digestId, `${year}-01`, ed.id, CH, root]);
+    [digestId, `${year}-${mm}`, ed.id, CH, root]);
   const digestRow = (await svc("select id from public.slack_digests where digest_id=$1", [digestId]))[0].id;
-  const ref = `${year}-01-001`, obTs = `1800000001.${String(n).padStart(6, "0")}`;
+  const ref = `${year}-${mm}-001`, obTs = `1800000001.${String(n).padStart(6, "0")}`;
   await svc("insert into public.digest_items (digest_row_id, ref, section_key, summary_ai, parsed, story_id, processing_status) values ($1,$2,'news','s','{}'::jsonb,$3,'needs_info')", [digestRow, ref, st]);
   const ob = (await svc("insert into public.slack_outbox (kind, dedupe_key, digest_id, channel_id, thread_ts, body) values ('missing_info_request',$1,$2,$3,$4,'x') returning id", [`k${n}`, digestId, CH, root]))[0].id;
   await svc("update public.slack_outbox set status='sending', attempts=1, claimed_at=now() where id=$1", [ob]);

@@ -1,38 +1,24 @@
 -- ════════════════════════════════════════════════════════════════════════════════════════
--- PROPOSED migration 3f — approval buttons in Slack, direct collection, and four loophole fixes.
+-- PROPOSED migration 3j: approval buttons in Slack, direct collection, and two loophole fixes.
 --
--- STATUS: NOT APPLIED to any real database. Tested in PGlite after 1, 2, 3a, 3b, 3d, 3e (and with 3c). Requires 3a, 3b, 3d, 3e.
+-- STATUS: NOT APPLIED to any real database. Tested in PGlite after 1, 2, 3a, 3b, 3d, 3e, 3f, 3g (and with 3c). Requires 3g.
+-- The letters 3h and 3i belong to migrations on the unmerged branch remediation/phase5, so they are skipped here.
 --
 -- Loopholes closed:
 --   1. A story whose AI call failed is retried (3 tries) instead of being lost with the digest marked "drafted".
 --   2. A typed Slack decision that was refused once can never take effect later.
---   3. Student and mentor stories need a recorded consent before the edition can be approved.
---   4. guard_settings_protected() no longer breaks when 3c has dropped its two columns.
+-- Consent is NOT recorded here. Approving a story in Slack covers its text only; student and mentor consent and photo clearance are
+-- recorded in the dashboard (3f and 3g), and edition_blockers() keeps asking for them.
 -- Existing functions are WRAPPED (renamed to *_base), not copied, so their tested behaviour is unchanged.
 -- ════════════════════════════════════════════════════════════════════════════════════════
 begin;
+do $$ begin
+  if to_regclass('public.attestation_events') is null then raise exception 'migration 3j requires 3g to be applied first'; end if;
+end $$;
 
 -- 1. Settings --------------------------------------------------------------------------------
 alter table public.automation_settings add column if not exists collect_day int not null default 20 check (collect_day between 1 and 28);
 comment on column public.automation_settings.collect_day is 'Day of the month (India time) from which stories for NEXT month''s edition are collected.';
-
--- to_jsonb(...)->> reads a missing column as null, so this works with and without migration 3c.
-create or replace function public.guard_settings_protected() returns trigger
-language plpgsql set search_path = '' as $$
-declare n jsonb := to_jsonb(new); o jsonb := to_jsonb(old); k text;
-begin
-  if current_user in ('authenticated', 'anon') then
-    foreach k in array array['environment','admin_slack_ids','newsletter_channel_id','request_channel_id','approval_channel_id'] loop
-      if n->k is distinct from o->k then
-        raise exception 'environment, approver list, newsletter channel and enabling notifications can only be changed by the service role or a migration';
-      end if;
-    end loop;
-    if new.notifications_enabled and not old.notifications_enabled then
-      raise exception 'environment, approver list, newsletter channel and enabling notifications can only be changed by the service role or a migration';
-    end if;
-  end if;
-  return new;
-end $$;
 
 -- 2. Failed items are retried ------------------------------------------------------------------
 alter table public.digest_items add column if not exists attempts int not null default 0;
@@ -70,34 +56,12 @@ language sql stable security definer set search_path = '' as $$
      and (e.id is null or e.status in ('draft','collecting','awaiting_admin_input','content_ready','draft_generated','changes_requested'));
 $$;
 
--- 3. Consent -------------------------------------------------------------------------------------
-create table public.story_consents (
-  story_id           uuid primary key references public.newsletter_stories(id) on delete cascade,
-  confirmed_by       uuid references public.admin_users(id) on delete restrict,
-  confirmed_by_slack text,
-  note               text not null check (char_length(btrim(note)) between 3 and 500),   -- who agreed, and how
-  confirmed_at       timestamptz not null default now(),
-  check (confirmed_by is not null or confirmed_by_slack is not null)
-);
-create function public.consent_withdrawn() returns trigger
-language plpgsql security definer set search_path = '' as $$
-declare ed uuid;
-begin
-  select edition_id into ed from public.newsletter_stories where id = old.story_id;
-  if ed is not null then perform public.bump_edition(ed); end if;                          -- an approved edition must be approved again
-  return old;
-end $$;
-create trigger consents_withdrawn after delete on public.story_consents for each row execute function public.consent_withdrawn();
-
+-- 3. An edition cannot be approved while items are still being drafted ------------------------------------
 alter function public.edition_blockers(uuid) rename to edition_blockers_base;
 create function public.edition_blockers(p_edition uuid) returns text[]
 language plpgsql stable security definer set search_path = '' as $$
 declare r text[] := public.edition_blockers_base(p_edition); n int;
 begin
-  select count(*) into n from public.newsletter_stories s join public.newsletter_sections k on k.id = s.section_id
-   where s.edition_id = p_edition and s.deleted_at is null and s.editorial_status = 'approved' and k.section_key in ('students','mentors')
-     and coalesce(s.source_type, '') <> 'seed' and not exists (select 1 from public.story_consents c where c.story_id = s.id);
-  if n > 0 then r := array_append(r, n || ' student or mentor story(ies) have no recorded consent.'); end if;
   select count(*) into n from public.slack_digests d cross join lateral public.items_to_draft(d.id) i where d.edition_id = p_edition;
   if n > 0 then r := array_append(r, n || ' item(s) are still being drafted.'); end if;
   return r;
@@ -141,6 +105,7 @@ create function public.collect_state() returns jsonb
 language sql stable security definer set search_path = '' as $$
   select jsonb_build_object('enabled', s.enabled, 'collect_day', s.collect_day,
     'collected', (select coalesce(jsonb_agg(edition_key), '[]'::jsonb) from public.slack_digests where header->>'generated_by' = 'app'),
+    'locked', (select coalesce(jsonb_agg(edition_key), '[]'::jsonb) from public.protected_editions where mode = 'locked_until_unlocked' and not unlocked),
     'recent_failures', (select count(*) from public.automation_logs where workflow_type = 'newsletter_run' and metadata->>'collect' = 'failed' and created_at > now() - interval '24 hours'))
   from public.automation_settings s where s.id = 1;
 $$;
@@ -187,13 +152,14 @@ end $$;
 -- 6. A button click. Every rule is checked here, whatever the app did before. ------------------------------
 create function public.apply_review_click(p jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare s record; st public.newsletter_stories; ed public.newsletter_editions; dg public.slack_digests; adm uuid; sec text;
+declare s record; st public.newsletter_stories; ed public.newsletter_editions; dg public.slack_digests; adm uuid;
         usr text := p->>'user'; dec text := p->>'decision'; click text := p->>'click_id'; note text := nullif(btrim(p->>'comment'), '');
 begin
-  select admin_slack_ids, newsletter_channel_id into s from public.automation_settings where id = 1;
+  select admin_slack_ids, newsletter_channel_id, approvals_enabled into s from public.automation_settings where id = 1;
   if p->>'channel' is distinct from s.newsletter_channel_id then return jsonb_build_object('result','ignored','reason','wrong_channel'); end if;
   if usr is null or not (usr = any (s.admin_slack_ids)) then return jsonb_build_object('result','ignored','reason','unauthorised_user'); end if;
   if coalesce(click, '') = '' or dec is null or dec not in ('approved','rejected','changes_requested') then return jsonb_build_object('result','ignored','reason','bad_request'); end if;
+  if dec = 'approved' and s.approvals_enabled is not true then return jsonb_build_object('result','ignored','reason','approvals_disabled'); end if;
 
   if p->>'kind' = 'edition' then
     select * into ed from public.newsletter_editions where id = (p->>'target')::uuid for update;
@@ -220,29 +186,20 @@ begin
     select id, 'superseded' from public.story_approvals where story_id = st.id and action = 'approved' on conflict do nothing;
   insert into public.story_approvals (story_id, admin_id, action, comments, channel, slack_message_ts, slack_user_id, slack_channel_id, slack_thread_ts, digest_id)
   values (st.id, adm, dec, note, 'slack', click, usr, p->>'channel', dg.root_ts, dg.digest_id);
-  if dec = 'approved' then                                       -- the button's confirmation dialog states both of these
+  if dec = 'approved' then                                       -- the button's confirmation dialog states this
     update public.content_sources set verified_at = now(), verified_by = adm, verification_note = 'Confirmed in Slack by ' || usr where story_id = st.id and verified_at is null;
-    select section_key into sec from public.newsletter_sections where id = st.section_id;
-    if sec in ('students','mentors') then
-      insert into public.story_consents (story_id, confirmed_by, confirmed_by_slack, note) values (st.id, adm, usr, 'Confirmed when approving in Slack') on conflict do nothing;
-    end if;
   end if;
   update public.newsletter_stories set editorial_status = dec where id = st.id;
   return jsonb_build_object('result','applied','decision', dec);
 end $$;
 
 -- 7. RLS and grants ---------------------------------------------------------------------------------------
-alter table public.story_consents          enable row level security;
 alter table public.slack_refused_decisions enable row level security;
 alter table public.slack_cards             enable row level security;
-revoke all on public.story_consents, public.slack_refused_decisions, public.slack_cards from anon, authenticated;
-grant select, insert, delete on public.story_consents to authenticated;
-grant all on public.story_consents, public.slack_refused_decisions, public.slack_cards to service_role;
-create policy consents_select on public.story_consents for select to authenticated using (public.is_admin());
-create policy consents_insert on public.story_consents for insert to authenticated with check (public.is_full_admin() and confirmed_by = public.current_admin_id() and confirmed_by_slack is null);
-create policy consents_delete on public.story_consents for delete to authenticated using (public.is_full_admin());
+revoke all on public.slack_refused_decisions, public.slack_cards from anon, authenticated;
+grant all on public.slack_refused_decisions, public.slack_cards to service_role;
 
-revoke all on function public.items_to_draft(uuid), public.create_drafts_base(jsonb), public.create_drafts(jsonb), public.pending_digests(), public.consent_withdrawn(),
+revoke all on function public.items_to_draft(uuid), public.create_drafts_base(jsonb), public.create_drafts(jsonb), public.pending_digests(),
   public.edition_blockers_base(uuid), public.edition_blockers(uuid), public.collect_state(), public.known_sources(text[]), public.review_state(), public.record_card(jsonb), public.apply_review_click(jsonb),
   public.apply_slack_decision_base(text,text,text,text,text,text,timestamptz,timestamptz), public.apply_slack_decision(text,text,text,text,text,text,timestamptz,timestamptz) from public, anon, authenticated;
 grant execute on function public.edition_blockers(uuid) to authenticated, service_role;

@@ -57,7 +57,7 @@ export function summarise(args: {
   const requests: Record<string, number> = {};
   for (const r of args.requests) requests[r.request_status] = (requests[r.request_status] ?? 0) + 1;
   return { perSection, total: live.length, approved, rejected, unresolved: live.length - approved - rejected, requests,
-    openRequests: ["pending", "sent", "responded"].reduce((n, k) => n + (requests[k] ?? 0), 0), responses: args.responses, pendingProposals: args.proposed, available: args.available };
+    openRequests: ["pending", "sent", "responded", "expired"].reduce((n, k) => n + (requests[k] ?? 0), 0), responses: args.responses, pendingProposals: args.proposed, available: args.available };
 }
 
 export async function loadOverview(sb: SupabaseClient, editionId: string, stories: { id: string; section_id: string; editorial_status: string; deleted_at: string | null }[],
@@ -167,6 +167,7 @@ const FRIENDLY: [RegExp, string][] = [
   [/read-only|published/i, "This edition is published or archived and cannot change."],
   [/protected seed/i, "The protected seed edition cannot be changed."],
   [/revision not found/i, "Revision not found."],
+  [/would erase the current text/i, "The proposal has no text for a ticked field, so applying it would erase the current text. Untick that field."],
 ];
 const friendly = (e: { message?: string; code?: string }) => (missing(e) ? NEEDS_3E : FRIENDLY.find(([re]) => re.test(e.message ?? ""))?.[1] ?? "That could not be completed. Nothing was changed.");
 

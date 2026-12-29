@@ -20,7 +20,7 @@ export interface PipelineStore {
   ingest(p: IngestPayload): Promise<{ status: "stored" | "duplicate_digest" | "duplicate_source" }>;
   createDrafts(p: { digest_id: string; drafts: DraftPayload[] }): Promise<{ edition_id: string; slug: string; created: number; skipped: number; retrying?: number }>;
   openDigests(): Promise<{ digest_id: string; root_ts: string }[]>;
-  /** Optional (needs migration 3f). Stored digests with unfinished items: new ones, and failed ones with tries left. */
+  /** Optional (needs migration 3j). Stored digests with unfinished items: new ones, and failed ones with tries left. */
   pendingDigests?(): Promise<{ digest_id: string; items: ParsedItem[] }[]>;
   /** Optional (needs migration 3d). Creates one request per story that needs information; returns those not yet announced. */
   ensureRequests?(digestId: string): Promise<(RequestLine & { request_id: string })[]>;
@@ -79,7 +79,7 @@ export type PipelineReport = {
 };
 
 /**
- * Drafts the given items of a STORED digest and saves them. With migration 3f every item is saved as soon as it is drafted, so a run that
+ * Drafts the given items of a STORED digest and saves them. With migration 3j every item is saved as soon as it is drafted, so a run that
  * is cut off never pays for the same item twice, and failed or unreached items (`stopAt`, epoch ms) are left for the next run.
  */
 export async function draftItems(store: PipelineStore, provider: Provider, digestId: string, items: readonly ParsedItem[], stopAt = Infinity) {

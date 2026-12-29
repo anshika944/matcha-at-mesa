@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireAdmin, requireFullAdmin } from "@/lib/admin/auth";
 import {
-  clearMedia, createRequestForStory, createStory, decideEdition, decideStory, publishEdition, rollbackEdition, saveStory, setConsent, updateRequest, verifySource, type Result,
+  clearMedia, createRequestForStory, createStory, decideEdition, decideStory, publishEdition, rollbackEdition, saveStory, updateRequest, verifySource, type Result,
 } from "@/lib/workflow/service";
 import { runAutomation } from "@/lib/pipeline/run";
 import type { RequestStatus } from "@/lib/workflow/editorial";
@@ -55,13 +55,6 @@ export async function verifySourceAction(formData: FormData) {
   const slug = str(formData, "slug"), id = str(formData, "storyId");
   if (!slugOk(slug)) redirect("/admin");
   done(await verifySource(sb, admin, str(formData, "sourceId"), str(formData, "note")), slug, id);
-}
-
-export async function consentAction(formData: FormData) {
-  const { sb, admin } = await requireFullAdmin();
-  const slug = str(formData, "slug"), id = str(formData, "storyId");
-  if (!slugOk(slug)) redirect("/admin");
-  done(await setConsent(sb, admin, id, str(formData, "given") === "1", str(formData, "note")), slug, id);
 }
 
 export async function createRequestAction(formData: FormData) {

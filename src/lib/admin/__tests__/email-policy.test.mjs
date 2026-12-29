@@ -44,11 +44,15 @@ test("a custom list is honoured, so the domain is configured in one place only",
   assert.equal(checkAdminInviteEmail("a@mesaschool.co", ["partner.org"]).ok, false);
 });
 
-// Domain match must NEVER grant access: the policy file must not be used by any authorisation path.
-test("login, auth, proxy and admin actions do not import the email policy", () => {
-  for (const f of ["src/lib/admin/auth.ts", "src/proxy.ts", "src/app/admin/actions.ts", "src/app/admin/auth/callback/route.ts"]) {
-    assert.ok(!/email-policy/.test(readFileSync(f, "utf8")), `${f} must not depend on the email policy`);
+// Domain match must NEVER grant access. M7 uses it only to NARROW access (a second lock behind admin_users), through isAdminAccountEmail.
+test("the policy is used as a restriction only: authorisation code never imports the invite check, and never lets a domain match skip admin_users", () => {
+  for (const f of ["src/lib/admin/auth.ts", "src/proxy.ts"]) assert.ok(!/email-policy/.test(readFileSync(f, "utf8")), `${f} must not depend on the email policy`);
+  for (const f of ["src/app/admin/actions.ts", "src/app/admin/auth/callback/route.ts"]) {
+    const t = readFileSync(f, "utf8");
+    assert.ok(/isAdminAccountEmail/.test(t), `${f} enforces the domain on the server (M7)`);
+    assert.ok(!/checkAdminInviteEmail/.test(t), `${f} uses only the restricting helper`);
   }
+  assert.ok(/lookupAdmin/.test(readFileSync("src/app/admin/actions.ts", "utf8")), "sign-in still requires an admin_users row");
 });
 
 test("the domain string is defined only in the policy file (not hardcoded in scripts or src logic)", () => {
@@ -57,4 +61,22 @@ test("the domain string is defined only in the policy file (not hardcoded in scr
   walk("src"); walk("scripts");
   // The login form placeholder is display text only.
   assert.deepEqual(hits.filter((p) => !p.endsWith("login-form.tsx")), []);
+});
+
+// ── M7: server-side domain gate for accounts ──
+import { isAdminAccountEmail, allowedAccountDomains } from "../email-policy.ts";
+const PROD = { NEXT_PUBLIC_SUPABASE_URL: "https://abcd1234.supabase.co" };
+const LOCAL = { NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54397" };
+
+test("M7: a real deployment accepts only mesaschool.co accounts", () => {
+  assert.equal(isAdminAccountEmail("a@mesaschool.co", PROD), true);
+  for (const e of ["a@gmail.com", "a@local.test", "a@sub.mesaschool.co", "a@mesaschool.co.evil.com", "a@mesaschool.co@evil.com", undefined, null, ""]) assert.equal(isAdminAccountEmail(e, PROD), false, String(e));
+  assert.deepEqual([...allowedAccountDomains(PROD)], ["mesaschool.co"]);
+});
+
+test("M7: local.test is accepted only against the local test backend, and a missing url means strict", () => {
+  assert.equal(isAdminAccountEmail("a@local.test", LOCAL), true);
+  assert.equal(isAdminAccountEmail("a@local.test", {}), false);
+  assert.equal(isAdminAccountEmail("a@local.test", { NEXT_PUBLIC_SUPABASE_URL: "https://127.0.0.1.evil.com" }), false);
+  assert.equal(isAdminAccountEmail("a@gmail.com", LOCAL), false);
 });

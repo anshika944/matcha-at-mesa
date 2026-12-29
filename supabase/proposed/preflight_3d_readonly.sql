@@ -11,3 +11,5 @@ select count(*) as settings_rows from public.automation_settings where id = 1;
 -- 4. A PRODUCTION database must contain no edition with year >= 2090 (3d would refuse them anyway). Expected: 0.
 select count(*) as sample_like_editions from public.newsletter_editions where year >= 2090;
 -- 5. December 2026 fingerprint is checked outside SQL: node scripts/verify-december-readonly.mjs 304ab5484aaf853a
+-- 6. Informational only (Phase 5): the 3d settings guard works whether or not the old request_channel_id / approval_channel_id columns exist (3c stays excluded).
+select column_name from information_schema.columns where table_schema='public' and table_name='automation_settings' and column_name in ('request_channel_id','approval_channel_id');

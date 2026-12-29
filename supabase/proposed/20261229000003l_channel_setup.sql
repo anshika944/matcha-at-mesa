@@ -1,10 +1,11 @@
 -- ════════════════════════════════════════════════════════════════════════════════════════
--- PROPOSED migration 3h — choose the channels from Slack (the app's Home tab) instead of fixing them in code.
+-- PROPOSED migration 3l: choose the channels from Slack (the app's Home tab) instead of fixing them in code.
 --
--- STATUS: NOT APPLIED to any real database. Tested in PGlite after 1, 2, 3a, 3b, 3d, 3e, 3f, 3g (and with 3c). Requires 3g.
+-- STATUS: NOT APPLIED to any real database. Tested in PGlite after 1, 2, 3a, 3b, 3d, 3e, 3f, 3g, 3j, 3k (and with 3c). Requires 3k.
 --
 --   * Stories may be collected from 1 to 10 channels. The approval channel can never be one of them.
---   * Only an approver can change channels, through save_channels(); signed-in dashboard users cannot. Every change is logged.
+--   * Only an approver can change channels, through save_channels(); signed-in dashboard users cannot
+--     (guard_settings_protected() from 3d and 3f protects every column, so the new one too). Every change is logged.
 --   * Changing the approval channel moves an open review: its messages are posted again in the new channel, decisions are kept,
 --     and buttons in the old channel stop working.
 --   * The older, switched-off paths (3d outbox, 3e typed answers) stay fixed to #newsletter-pg.
@@ -12,7 +13,7 @@
 begin;
 do $$ begin
   if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'story_revisions' and column_name = 'approval_id') then
-    raise exception 'migration 3h requires 3g to be applied first'; end if;
+    raise exception 'migration 3l requires 3k to be applied first'; end if;
 end $$;
 
 alter table public.automation_settings add column source_channel_ids text[] not null default '{C04RK5MMX18}';
@@ -20,24 +21,6 @@ alter table public.automation_settings add constraint settings_source_channels_v
   check (cardinality(source_channel_ids) between 1 and 10 and array_position(source_channel_ids, null) is null and array_to_string(source_channel_ids, ',') ~ '^[CG][A-Z0-9]{6,20}(,[CG][A-Z0-9]{6,20})*$');
 alter table public.automation_settings add constraint settings_never_post_in_a_source
   check (newsletter_channel_id is null or not (newsletter_channel_id = any (source_channel_ids)));
-
--- As in 3f, with the new column protected too.
-create or replace function public.guard_settings_protected() returns trigger
-language plpgsql set search_path = '' as $$
-declare n jsonb := to_jsonb(new); o jsonb := to_jsonb(old); k text;
-begin
-  if current_user in ('authenticated', 'anon') then
-    foreach k in array array['environment','admin_slack_ids','newsletter_channel_id','source_channel_ids','request_channel_id','approval_channel_id'] loop
-      if n->k is distinct from o->k then
-        raise exception 'environment, approver list, newsletter channel and enabling notifications can only be changed by the service role or a migration';
-      end if;
-    end loop;
-    if new.notifications_enabled and not old.notifications_enabled then
-      raise exception 'environment, approver list, newsletter channel and enabling notifications can only be changed by the service role or a migration';
-    end if;
-  end if;
-  return new;
-end $$;
 
 -- Review messages may be recorded only for the channel that is configured now.
 alter table public.slack_cards drop constraint if exists slack_cards_channel_id_check;

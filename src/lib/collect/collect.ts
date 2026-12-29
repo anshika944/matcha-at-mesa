@@ -17,11 +17,11 @@ const MAX_FAILURES_PER_DAY = 3;              // each failed attempt may already 
 
 export type SourceReader = ReaderLike & { channelId: string; userName(id: string): Promise<string | null> };
 export interface CollectStore {
-  collectState(): Promise<{ enabled: boolean; collect_day: number; collected: string[]; recent_failures: number }>;
+  collectState(): Promise<{ enabled: boolean; collect_day: number; collected: string[]; locked: string[]; recent_failures: number }>;
   knownSources(keys: string[]): Promise<string[]>;
   ingest(p: IngestPayload): Promise<{ status: string }>;
 }
-export type CollectReport = { status: "switched_off" | "not_due" | "already_collected" | "paused_after_failures" | "dry_run" | "collected"; edition: string; messages?: number; withheldPrivate?: number; items?: number };
+export type CollectReport = { status: "switched_off" | "not_due" | "already_collected" | "edition_locked" | "paused_after_failures" | "dry_run" | "collected"; edition: string; messages?: number; withheldPrivate?: number; items?: number };
 
 /** The edition being prepared is always next month's (India time). It is released on the 5th. */
 export function editionFor(now: Date) {
@@ -88,6 +88,7 @@ export async function collectStories(o: { readers: readonly SourceReader[]; stor
     if (!st.enabled) return { status: "switched_off", edition: ed.id };
     if (st.collected.includes(ed.id)) return { status: "already_collected", edition: ed.id };
     if (ed.day < st.collect_day) return { status: "not_due", edition: ed.id };
+    if (st.locked.includes(ed.id)) return { status: "edition_locked", edition: ed.id };       // the database would refuse it AFTER the paid selection
     if (st.recent_failures >= MAX_FAILURES_PER_DAY) return { status: "paused_after_failures", edition: ed.id };
   }
 

@@ -6,7 +6,7 @@ import { requireAdmin } from "@/lib/admin/auth";
 import { flags } from "@/lib/flags";
 import { canApprove, canEditStory } from "@/lib/workflow/editorial";
 import { loadBundle, toActor } from "@/lib/workflow/service";
-import { clearMediaAction, consentAction, createRequestAction, saveStoryAction, storyDecisionAction, verifySourceAction } from "@/app/admin/editions/actions";
+import { clearMediaAction, createRequestAction, saveStoryAction, storyDecisionAction, verifySourceAction } from "@/app/admin/editions/actions";
 
 export const dynamic = "force-dynamic";
 const field = "w-full rounded-xl border border-border-mint bg-white px-3 py-2 text-sm text-deep-teal";
@@ -25,8 +25,7 @@ export default async function StoryAdminPage({ params, searchParams }: { params:
   const sources = b.sourcesByStory[story.id] ?? [];
   const missing = (Array.isArray(story.missing_info) ? story.missing_info : []) as { field?: string; why?: string }[];
   const secKey = b.sections.find((s) => s.id === story.section_id)?.section_key;
-  const asksConsent = b.consents !== null && story.source_type !== "seed" && (secKey === "students" || secKey === "mentors");
-  const consent = b.consents?.[story.id];
+  const asksConsent = story.source_type !== "seed" && (secKey === "students" || secKey === "mentors");
   const hasMedia = !!story.image_path;
   const cleared = hasMedia && b.cleared[story.image_path as string] === true;
 
@@ -86,14 +85,7 @@ export default async function StoryAdminPage({ params, searchParams }: { params:
       {asksConsent && (
         <>
           <h2 className="mt-8 font-display text-2xl text-deep-teal">Consent</h2>
-          <p className="mt-2 text-sm text-muted-teal">{consent ? `Recorded: ${consent}` : "Not recorded. The edition cannot be approved until the person featured has agreed."}</p>
-          {admin.role === "admin" && (
-            <form action={consentAction} className="mt-2 flex flex-wrap items-end gap-2">
-              <input type="hidden" name="slug" value={slug} /><input type="hidden" name="storyId" value={story.id} />
-              {!consent && <label className="text-sm text-deep-teal">Who agreed, and how?<input name="note" required minLength={3} maxLength={500} className={field} /></label>}
-              <Button type="submit" name="given" value={consent ? "0" : "1"} size="sm" variant="outlineLight">{consent ? "Withdraw consent" : "Record consent"}</Button>
-            </form>
-          )}
+          <p className="mt-2 text-sm text-muted-teal">Approving this story covers its text only. The consent of the person featured is recorded, with its evidence, on the <Link href={`/admin/editions/${slug}/consent`} className="underline underline-offset-2">Consent tab</Link>.</p>
         </>
       )}
 

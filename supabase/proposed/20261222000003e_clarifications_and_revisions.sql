@@ -27,7 +27,9 @@ end $$;
 -- Hash of the story text an admin sees. Used to detect that a story changed after a proposal was made.
 create or replace function public.story_content_hash(p_story uuid) returns text
 language sql stable security definer set search_path = '' as $$
-  select md5(concat_ws('|', coalesce(headline,''), coalesce(short_description,''), coalesce(full_content,''), coalesce(external_url,''), payload::text))
+  -- Phase 5 (L5): every part is length-prefixed, so moving text across a field boundary always changes the hash (a plain '|' separator was ambiguous).
+  select md5(concat(length(coalesce(headline,'')), ':', coalesce(headline,''), length(coalesce(short_description,'')), ':', coalesce(short_description,''),
+                    length(coalesce(full_content,'')), ':', coalesce(full_content,''), length(coalesce(external_url,'')), ':', coalesce(external_url,''), payload::text))
     from public.newsletter_stories where id = p_story;
 $$;
 revoke all on function public.story_content_hash(uuid) from public, anon, authenticated;
@@ -71,8 +73,10 @@ create index responses_story_idx on public.request_responses (story_id);
 -- 3. Revision proposals -----------------------------------------------------------------------------------------------------
 create table public.story_revisions (
   id               uuid primary key default gen_random_uuid(),
-  story_id         uuid not null references public.newsletter_stories(id) on delete cascade,
-  edition_id       uuid not null references public.newsletter_editions(id) on delete cascade,
+  -- Phase 5 (M9): RESTRICT, not CASCADE. A cascade would try to delete rows the no-delete trigger forbids and fail with a misleading error;
+  -- RESTRICT refuses cleanly (SQLSTATE 23001, restrict_violation). Stories and editions are soft-deleted by the application.
+  story_id         uuid not null references public.newsletter_stories(id) on delete restrict,
+  edition_id       uuid not null references public.newsletter_editions(id) on delete restrict,
   revision_no      int check (revision_no between 1 and 5),               -- null for a failed attempt; at most 5 proposals per story
   status           text not null default 'proposed' check (status in ('proposed','accepted','discarded','superseded','failed')),
   input_key        text not null,                                         -- md5 of the answer ids used, so the same answers never regenerate twice
@@ -85,7 +89,7 @@ create table public.story_revisions (
   failure_code     text check (failure_code is null or failure_code ~ '^[a-z0-9_:,.-]{1,80}$'),
   applied_fields   text[] not null default '{}',
   applied_before   jsonb,                                                 -- what the accepted fields said before, so nothing is lost
-  decided_by       uuid references public.admin_users(id) on delete set null,
+  decided_by       uuid references public.admin_users(id) on delete restrict,   -- Phase 5 (M9): the decision keeps its author
   decided_at       timestamptz,
   decision_reason  text check (decision_reason is null or char_length(decision_reason) <= 200),
   created_at       timestamptz not null default now(),
@@ -119,11 +123,12 @@ create trigger revisions_no_delete before delete on public.story_revisions for e
 -- 3b. Append-only audit of privileged dashboard actions on revisions (codes and field NAMES only, never story or reply text) ----------
 create table public.admin_audit_log (
   id          uuid primary key default gen_random_uuid(),
-  admin_id    uuid references public.admin_users(id) on delete set null,
+  -- Phase 5 (M9): RESTRICT, not SET NULL. SET NULL is an UPDATE, which the append-only trigger refuses. Deactivate an admin instead of deleting them.
+  admin_id    uuid references public.admin_users(id) on delete restrict,
   action      text not null check (action in ('revision_accepted','revision_discarded','revision_stale_refused')),
-  edition_id  uuid references public.newsletter_editions(id) on delete set null,
-  story_id    uuid references public.newsletter_stories(id) on delete set null,
-  revision_id uuid references public.story_revisions(id) on delete set null,
+  edition_id  uuid references public.newsletter_editions(id) on delete restrict,
+  story_id    uuid references public.newsletter_stories(id) on delete restrict,
+  revision_id uuid references public.story_revisions(id) on delete restrict,
   detail      jsonb not null default '{}'::jsonb,
   created_at  timestamptz not null default now()
 );
@@ -150,10 +155,13 @@ language plpgsql security definer set search_path = '' as $$
 declare
   s record; dg public.slack_digests; req public.missing_content_requests; ob public.slack_outbox; ed public.newsletter_editions;
   v_channel text := p->>'channel'; v_thread text := p->>'thread_ts'; v_msg text := p->>'message_ts'; v_user text := p->>'user';
-  v_ref text := p->>'ref'; v_field text := p->>'field'; v_val text := p->>'value'; v_at timestamptz := (p->>'message_at')::timestamptz;
-  v_now timestamptz := coalesce((p->>'now')::timestamptz, now()); v_story public.newsletter_stories; open_fields int; answered int;
+  v_ref text := p->>'ref'; v_field text := p->>'field'; v_val text := p->>'value';
+  v_now timestamptz; v_story public.newsletter_stories; open_fields int; answered int;
   function_result jsonb;
 begin
+  -- Phase 5 (L4): a malformed 'now' is an ignored reply, not an exception (the unused message_at parse was removed).
+  begin v_now := coalesce(nullif(p->>'now', '')::timestamptz, now());
+  exception when others then return jsonb_build_object('result','ignored','reason','bad_timestamp'); end;
   select admin_slack_ids, newsletter_channel_id into s from public.automation_settings where id = 1;
   -- Rejections that cannot be audited (the audit table only accepts the newsletter channel).
   if v_channel is distinct from s.newsletter_channel_id or v_channel is distinct from 'C0CN3CL9Y1Z' then return jsonb_build_object('result','ignored','reason','wrong_channel'); end if;
@@ -194,7 +202,7 @@ begin
     elsif not exists (select 1 from jsonb_array_elements(req.fields_needed) f where f->>'field' = v_field) then function_result := jsonb_build_object('result','ignored','reason','field_not_requested');
     elsif v_field not in ('publisher','link','publication_date','date_or_timeframe','role_and_company') then function_result := jsonb_build_object('result','ignored','reason','dashboard_only_field');
     elsif coalesce(p->>'local_reason', '') ~ '^[a-z0-9_:]{1,40}$' then function_result := jsonb_build_object('result','ignored','reason', p->>'local_reason');   -- the application already refused the VALUE (private data, injection pattern, bad format)
-    elsif v_val is null or char_length(v_val) not between 1 and 500 or v_val ~ '[<>`]' or v_val ~ '[[:cntrl:]]' then function_result := jsonb_build_object('result','ignored','reason','invalid_value');
+    elsif v_val is null or v_val ~ '^[[:space:][:cntrl:]\u00a0\u1680\u2000-\u200f\u2028-\u202f\u205f-\u2064\u3000\ufeff]*$' or char_length(btrim(v_val)) not between 1 and 500 or v_val ~ '[<>`]' or v_val ~ '[[:cntrl:]]' then function_result := jsonb_build_object('result','ignored','reason','invalid_value');
     elsif exists (select 1 from public.request_responses where request_id = req.id and field = v_field) then function_result := jsonb_build_object('result','ignored','reason','field_already_answered');
     end if;
   end if;
@@ -209,10 +217,19 @@ begin
     return function_result;
   end if;
 
-  insert into public.request_responses (request_id, story_id, digest_id, channel_id, thread_ts, message_ts, slack_user_id, field, value)
-  values (req.id, req.story_id, dg.digest_id, v_channel, v_thread, v_msg, v_user, v_field, v_val);
-  insert into public.slack_reply_audit (channel_id, thread_ts, message_ts, slack_user_id, digest_id, outcome, reason, item_ref, field)
-  values (v_channel, v_thread, v_msg, v_user, dg.digest_id, 'accepted', 'ok', v_ref, v_field);
+  -- Phase 5 (L4): two concurrent deliveries of the same answer: the loser hits a unique constraint. Its partial work is rolled back and it is
+  -- recorded as ignored instead of raising, so the caller does not retry or alarm.
+  begin
+    -- Phase 5 (M2): a blank or whitespace-only value was refused above as invalid_value; what is stored is the trimmed text.
+    insert into public.request_responses (request_id, story_id, digest_id, channel_id, thread_ts, message_ts, slack_user_id, field, value)
+    values (req.id, req.story_id, dg.digest_id, v_channel, v_thread, v_msg, v_user, v_field, btrim(v_val));
+    insert into public.slack_reply_audit (channel_id, thread_ts, message_ts, slack_user_id, digest_id, outcome, reason, item_ref, field)
+    values (v_channel, v_thread, v_msg, v_user, dg.digest_id, 'accepted', 'ok', v_ref, v_field);
+  exception when unique_violation then
+    insert into public.slack_reply_audit (channel_id, thread_ts, message_ts, slack_user_id, digest_id, outcome, reason, item_ref, field)
+    values (v_channel, v_thread, v_msg, v_user, dg.digest_id, 'ignored', 'concurrent_duplicate', left(v_ref, 20), left(v_field, 40)) on conflict do nothing;
+    return jsonb_build_object('result','ignored','reason','concurrent_duplicate');
+  end;
 
   -- When every requested field that CAN be answered here has an answer, the request moves to 'responded' (still open for approval until an admin resolves it).
   select count(*) into open_fields from jsonb_array_elements(req.fields_needed) f
@@ -279,10 +296,14 @@ end $$;
 
 create or replace function public.record_revision_failure(p_story uuid, p_response_ids uuid[], p_code text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare st public.newsletter_stories; key text; code text := case when p_code ~ '^[a-z0-9_:,.-]{1,80}$' then p_code else 'unknown' end; n int;
+declare st public.newsletter_stories; ed public.newsletter_editions; key text; code text := case when p_code ~ '^[a-z0-9_:,.-]{1,80}$' then p_code else 'unknown' end; n int;
 begin
   select * into st from public.newsletter_stories where id = p_story;
-  if not found then return jsonb_build_object('result','refused','reason','story_not_found'); end if;
+  if not found or st.deleted_at is not null then return jsonb_build_object('result','refused','reason','story_not_found'); end if;
+  -- Phase 5 (L5): same edition rules as create_revision_proposal.
+  select * into ed from public.newsletter_editions where id = st.edition_id;
+  if ed.slug = 'december-2026' then return jsonb_build_object('result','refused','reason','protected_edition'); end if;
+  if ed.status in ('published','archived') then return jsonb_build_object('result','refused','reason','edition_closed'); end if;
   if p_response_ids is null or cardinality(p_response_ids) = 0 then return jsonb_build_object('result','refused','reason','no_responses'); end if;
   select md5(string_agg(x::text, ',' order by x)) into key from unnest(p_response_ids) x;
   select count(*) into n from public.story_revisions where story_id = st.id and input_key = key and status = 'failed';
@@ -296,7 +317,7 @@ end $$;
 -- marked superseded and a fresh one can be generated), so an admin's later edits are never silently overwritten.
 create or replace function public.accept_revision(p_revision uuid, p_fields text[]) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare adm uuid := public.current_admin_id(); v public.story_revisions; st public.newsletter_stories; ed public.newsletter_editions; before_ jsonb := '{}'::jsonb; f text; still_missing text[];
+declare adm uuid := public.current_admin_id(); v public.story_revisions; st public.newsletter_stories; ed public.newsletter_editions; before_ jsonb := '{}'::jsonb; f text; still_missing text[]; new_missing jsonb; proposed_val text; resolved_ids jsonb;
 begin
   if auth.uid() is null or not public.is_full_admin() then raise exception 'only an admin can accept a revision'; end if;
   if p_fields is null or cardinality(p_fields) = 0 or exists (select 1 from unnest(p_fields) x where x not in ('headline','short_description','full_content','external_url')) then
@@ -313,6 +334,23 @@ begin
     insert into public.admin_audit_log (admin_id, action, edition_id, story_id, revision_id, detail) values (adm, 'revision_stale_refused', st.edition_id, st.id, v.id, jsonb_build_object('revision_no', v.revision_no, 'fields', to_jsonb(p_fields)));
     return jsonb_build_object('result','stale','reason','the story was edited after this proposal was made; generate a new proposal');
   end if;
+  -- M2: a chosen field with an empty proposal would ERASE the story's text, so it is refused (nothing changes, no audit row, the proposal stays open).
+  foreach f in array p_fields loop
+    proposed_val := case f when 'headline' then v.proposed_headline when 'short_description' then v.proposed_short_description when 'full_content' then v.proposed_full_content else v.proposed_external_url end;
+    if proposed_val is null or btrim(proposed_val) = '' then raise exception 'the proposal has no text for %, so accepting it would erase the current text; untick that field', f; end if;
+  end loop;
+  -- M2: the gap list changes only where an ACCEPTED field can close the gap. A gap stays when the proposal still lists it, or when the field that would answer it
+  -- was not accepted (link needs external_url; publisher, dates and role need the summary or the body). Consent and photo gaps are never closed here. New gaps from the proposal are added.
+  select coalesce(jsonb_agg(e), '[]'::jsonb) into new_missing from (
+    select m as e from jsonb_array_elements(case when jsonb_typeof(st.missing_info) = 'array' then st.missing_info else '[]'::jsonb end) m
+     where (m->>'field') in (select x->>'field' from jsonb_array_elements(v.proposed_missing) x)
+        or not (case when (m->>'field') = 'link' then 'external_url' = any (p_fields)
+                     when (m->>'field') in ('publisher','publication_date','date_or_timeframe','role_and_company') then ('short_description' = any (p_fields) or 'full_content' = any (p_fields))
+                     else false end)
+    union all
+    select x from jsonb_array_elements(v.proposed_missing) x
+     where (x->>'field') not in (select m->>'field' from jsonb_array_elements(case when jsonb_typeof(st.missing_info) = 'array' then st.missing_info else '[]'::jsonb end) m)
+  ) t;
   foreach f in array p_fields loop
     before_ := before_ || jsonb_build_object(f, to_jsonb(case f when 'headline' then st.headline when 'short_description' then st.short_description when 'full_content' then st.full_content else st.external_url end));
   end loop;
@@ -321,15 +359,22 @@ begin
       short_description = case when 'short_description' = any (p_fields) then v.proposed_short_description else short_description end,
       full_content      = case when 'full_content' = any (p_fields) then v.proposed_full_content else full_content end,
       external_url      = case when 'external_url' = any (p_fields) then v.proposed_external_url else external_url end,
-      missing_info      = v.proposed_missing
+      missing_info      = new_missing
    where id = st.id;      -- the existing triggers bump content_version and withdraw any approval when the text really changed
   update public.story_revisions set status = 'accepted', decided_by = adm, decided_at = now(), applied_fields = p_fields, applied_before = before_ where id = v.id;
-  insert into public.admin_audit_log (admin_id, action, edition_id, story_id, revision_id, detail) values (adm, 'revision_accepted', st.edition_id, st.id, v.id, jsonb_build_object('revision_no', v.revision_no, 'fields', to_jsonb(p_fields)));
-  select coalesce(array_agg(m->>'field'), '{}') into still_missing from jsonb_array_elements(v.proposed_missing) m;
-  update public.missing_content_requests q set request_status = 'resolved', resolved_by = adm, resolved_at = now(), resolution_note = 'resolved by accepting revision ' || v.revision_no
-   where q.story_id = st.id and q.request_status in ('sent','responded')
-     and not exists (select 1 from jsonb_array_elements(q.fields_needed) f2 where f2->>'field' = any (still_missing))
-     and not exists (select 1 from jsonb_array_elements(q.fields_needed) f3 where f3->>'field' not in ('publisher','link','publication_date','date_or_timeframe','role_and_company'));
+  select coalesce(array_agg(m->>'field'), '{}') into still_missing from jsonb_array_elements(new_missing) m;
+  -- M2: a request is closed only when every field it asked for that can be answered in chat HAS an answer, no gap it asked about is still open, and it asked for nothing
+  -- that only a human can verify. A partly answered request stays open (and keeps blocking approval). The audit row records which requests this acceptance closed.
+  with r as (
+    update public.missing_content_requests q set request_status = 'resolved', resolved_by = adm, resolved_at = now(), resolution_note = 'resolved by accepting revision ' || v.revision_no
+     where q.story_id = st.id and q.request_status in ('sent','responded')
+       and not exists (select 1 from jsonb_array_elements(q.fields_needed) f2 where f2->>'field' = any (still_missing))
+       and not exists (select 1 from jsonb_array_elements(q.fields_needed) f3 where f3->>'field' not in ('publisher','link','publication_date','date_or_timeframe','role_and_company'))
+       and not exists (select 1 from jsonb_array_elements(q.fields_needed) f4 where not exists (select 1 from public.request_responses rr where rr.request_id = q.id and rr.field = f4->>'field'))
+    returning q.id)
+  select coalesce(jsonb_agg(id), '[]'::jsonb) into resolved_ids from r;
+  insert into public.admin_audit_log (admin_id, action, edition_id, story_id, revision_id, detail) values (adm, 'revision_accepted', st.edition_id, st.id, v.id,
+    jsonb_build_object('revision_no', v.revision_no, 'fields', to_jsonb(p_fields), 'requests_resolved', resolved_ids, 'gaps_remaining', to_jsonb(still_missing)));
   return jsonb_build_object('result','accepted','revision_no', v.revision_no, 'fields', p_fields);
 end $$;
 
@@ -357,6 +402,8 @@ create policy audit_admin_select       on public.admin_audit_log for select to a
 create policy revisions_admin_select   on public.story_revisions   for select to authenticated using (public.is_admin());
 grant select on public.slack_reply_audit, public.request_responses, public.story_revisions, public.admin_audit_log to authenticated;
 grant all on public.slack_reply_audit, public.request_responses, public.story_revisions, public.admin_audit_log to service_role;
+-- Phase 5 (L2): TRUNCATE does not fire row triggers, so it would bypass the append-only / no-delete rules. The service role may not truncate these.
+revoke truncate on public.slack_reply_audit, public.story_revisions, public.admin_audit_log from service_role;
 
 revoke all on function public.apply_clarification(jsonb), public.list_regeneration_work(int), public.create_revision_proposal(jsonb),
   public.record_revision_failure(uuid, uuid[], text), public.accept_revision(uuid, text[]), public.discard_revision(uuid, text), public.guard_revision(), public.guard_audit_log(), public.revision_is_current(uuid) from public, anon, authenticated;

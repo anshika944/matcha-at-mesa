@@ -1,24 +1,33 @@
 // What `npm run setup` checks and generates. Network access goes through `fetchImpl`, so tests use a fake. No value is ever put in a message.
 import { DEFAULT_CHANNELS } from "../src/lib/slack/channels.ts";
 import { APPROVER_IDS } from "../src/lib/slack/approvals/decisions.ts";
+import { editionFor } from "../src/lib/collect/collect.ts";
 
 export const SCOPES = ["channels:history", "groups:history", "groups:read", "chat:write", "users:read"];
-/** In order, each with something that exists only once it is applied. 3b adds no table: 3d refuses to run without it. 3c is optional and left out. */
+/** In order, each with something that exists only once it is applied. 3b adds no table: 3d refuses to run without it. 3c is optional and left out. 3h and 3i are on an unmerged branch. */
 export const MIGRATIONS = [
   { file: "20261216000003a_digest_ingestion_additive.sql", probe: "slack_digests" },
   { file: "20261216000003b_content_invalidation_and_rollback.sql", probe: "slack_outbox" },
   { file: "20261221000003d_automation_outbox.sql", probe: "slack_outbox" },
   { file: "20261222000003e_clarifications_and_revisions.sql", probe: "story_revisions" },
-  { file: "20261228000003f_review_buttons_and_loopholes.sql", probe: "slack_cards" },
-  { file: "20261229000003g_names_and_rewrites.sql", probe: "story_revisions", column: "approval_id" },
-  { file: "20261229000003h_channel_setup.sql", probe: "automation_settings", column: "source_channel_ids" },
+  { file: "20261223000003f_attestations_gates_reconciliation.sql", probe: "consent_attestations" },
+  { file: "20261224000003g_consent_binding_and_reconcile_controls.sql", probe: "attestation_events" },
+  { file: "20261228000003j_review_buttons_and_loopholes.sql", probe: "slack_cards" },
+  { file: "20261229000003k_names_and_rewrites.sql", probe: "story_revisions", column: "approval_id" },
+  { file: "20261229000003l_channel_setup.sql", probe: "automation_settings", column: "source_channel_ids" },
 ];
 
-/** The .sql to paste: the parts still missing, then their checks as ONE result, because the Supabase editor shows only the last result. */
+/**
+ * The .sql to paste: the parts still missing, each followed by its own checks, because a later part replaces functions that an earlier check looks at.
+ * The results are collected and shown as ONE list at the end: the Supabase editor shows only the last result.
+ */
 export function databaseSql(todo, read) {
   if (!todo.length) return "-- Nothing to do: every part is already applied.\n";
-  const checks = todo.map((m) => read(`verify_after_${/(3[a-h])_/.exec(m.file)[1]}.sql`).replace(/^--.*$/gm, "").trim().replace(/;$/, ""));
-  return `${[...todo.map((m) => read(m.file).trimEnd()), checks.join("\nunion all\n")].join("\n\n")};\n`;
+  const part = (m) => /(3[a-z])_/.exec(m.file)[1];
+  const checks = (m) => read(`verify_after_${part(m)}.sql`).replace(/^--.*$/gm, "").trim().replace(/;$/, "");
+  return ['create temp table setup_checks (part text, "check" text, ok boolean);',
+    ...todo.map((m) => `${read(m.file).trimEnd()}\n\ninsert into setup_checks select '${part(m)}', c.* from (\n${checks(m)}\n) c;`),
+    'select part, "check", ok from setup_checks order by ok, part;'].join("\n\n") + "\n";
 }
 
 export const slackManifest = (site) => ({
@@ -73,6 +82,11 @@ export async function runChecks(env, f = fetch) {
       const no = has("NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY"); if (no) return no;
       const p = await pendingMigrations(env, f); return !p.length || `${p.length} of ${MIGRATIONS.length} parts missing`;
     }),
+    check("The next edition is unlocked", "Run in the Supabase SQL editor: update public.protected_editions set unlocked = true where slug = '<edition>';", async () => {
+      const no = has("NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SECRET_KEY"); if (no) return no;
+      const r = await db(`protected_editions?select=slug&mode=eq.locked_until_unlocked&unlocked=is.false&edition_key=eq.${editionFor(new Date()).id}`); if (!r.ok) return `the database answered ${r.status}`;
+      const locked = (await r.json()).map((x) => x.slug); return !locked.length || `Still locked: ${locked.join(", ")}`;
+    }),
     check("Both approvers have a dashboard account", 'npm run admin:create -- --email <email> --name "<name>" --role admin --slack <Slack member ID>', async () => {
       const no = has("NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SECRET_KEY"); if (no) return no;
       const r = await db("admin_users?select=slack_user_id&role=eq.admin"); if (!r.ok) return `the database answered ${r.status}`;
@@ -102,10 +116,10 @@ export async function runChecks(env, f = fetch) {
   return out;
 }
 
-/** Flips the two database switches. Turning on is refused unless every check passes. */
+/** Flips the three database switches of the monthly process (publishing is never one of them). Turning on is refused unless every check passes. */
 export async function setLive(env, on, f = fetch) {
   if (on) { const bad = (await runChecks(env, f)).filter((c) => !c.ok); if (bad.length) return { ok: false, bad }; }
-  const r = await supabase(env, f)("automation_settings?id=eq.1", { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ enabled: on, notifications_enabled: on }) });
+  const r = await supabase(env, f)("automation_settings?id=eq.1", { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ enabled: on, notifications_enabled: on, approvals_enabled: on }) });
   const rows = r.ok ? await r.json() : [];
-  return { ok: rows.length === 1 && rows[0].enabled === on && rows[0].notifications_enabled === on, bad: [] };
+  return { ok: rows.length === 1 && ["enabled", "notifications_enabled", "approvals_enabled"].every((k) => rows[0][k] === on), bad: [] };
 }

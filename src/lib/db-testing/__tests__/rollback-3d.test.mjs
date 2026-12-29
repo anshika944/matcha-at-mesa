@@ -83,8 +83,9 @@ test("preflight_3d_readonly: statements run on a 3a+3b database and report the e
   const db = await freshDb(["m1", "m2", "p3a", "p3b"]);
   const stmts = sql("preflight_3d_readonly.sql").split(/;\s*\n/).map((x) => x.replace(/^(\s*--.*\n)+/g, "").trim()).filter((x) => /^select/i.test(x));
   const out = []; for (const s of stmts) out.push((await db.query(s)).rows[0]);
-  assert.equal(out.length, 4);
-  assert.deepEqual(out.map((r) => Object.values(r)[0]), [true, 0, 1, 0]);
+  assert.equal(out.length, 5);   // Phase 5 added an informational 5th statement (are the 3c columns still present?)
+  assert.deepEqual(out.slice(0, 4).map((r) => Object.values(r)[0]), [true, 0, 1, 0]);
+  assert.ok(["request_channel_id", "approval_channel_id"].includes(out[4].column_name), "informational check lists the old channel columns on a live-shaped database");
   await db.exec(sql("20261221000003d_automation_outbox.sql"));
   assert.ok(Number(Object.values((await db.query(stmts[1])).rows[0])[0]) > 0, "check 2 detects an already-applied 3d");
 });

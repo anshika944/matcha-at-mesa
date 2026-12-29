@@ -1,6 +1,7 @@
--- READ-ONLY. Run right after migration 3h. Every row must show ok = true.
+-- READ-ONLY. Run right after migration 3l. Every row must show ok = true.
 select 'both channel rules present' as check, (select count(*) from pg_constraint where conrelid='public.automation_settings'::regclass and conname in ('settings_source_channels_valid','settings_never_post_in_a_source')) = 2 as ok
 union all select 'channels unchanged by the migration', (select newsletter_channel_id = 'C0CN3CL9Y1Z' and source_channel_ids = '{C04RK5MMX18}' from public.automation_settings where id=1)
 union all select 'anon and authenticated CANNOT execute the channel functions', (select count(*) = 4 and not bool_or(has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute')) from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('record_card','record_card_base','channel_settings','save_channels'))
 union all select 'service_role CAN execute them', (select bool_and(has_function_privilege('service_role', p.oid, 'execute')) from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('record_card','channel_settings','save_channels'))
-union all select 'both switches are still OFF', (select enabled = false and notifications_enabled = false from public.automation_settings where id=1);
+union all select 'the settings guard still protects every column', (select prosrc like '%jsonb_each%' and prosrc like '%approvals_enabled%' from pg_proc where pronamespace='public'::regnamespace and proname='guard_settings_protected')
+union all select 'all switches are still OFF', (select enabled = false and notifications_enabled = false and approvals_enabled = false and publishing_enabled = false from public.automation_settings where id=1);

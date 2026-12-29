@@ -6,8 +6,8 @@ const env = {}; for (const l of fs.readFileSync(".env.local", "utf8").split(/\r?
 const get = async (p) => (await (await fetch(env.NEXT_PUBLIC_SUPABASE_URL + "/rest/v1/" + p, { headers: { apikey: env.SUPABASE_SECRET_KEY, Authorization: "Bearer " + env.SUPABASE_SECRET_KEY } })).json());
 const [ed] = await get("newsletter_editions?slug=eq.december-2026&select=*");
 if (!ed) { console.log("December edition NOT FOUND"); process.exit(1); }
-// ignore columns that 3a legitimately ADDS (content_version etc.) so the fingerprint covers pre-existing data only
-const added = new Set(["content_version", "content_changed_at", "approved_via_slack_user"]);
+// ignore columns that 3a and 3d legitimately ADD (content_version, is_sample etc.) so the fingerprint covers pre-existing data only
+const added = new Set(["content_version", "content_changed_at", "approved_via_slack_user", "is_sample"]);
 const strip = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !added.has(k)).sort());
 const secs = await get(`newsletter_sections?edition_id=eq.${ed.id}&select=*&order=id`);
 const stories = await get(`newsletter_stories?edition_id=eq.${ed.id}&select=*&order=id`);

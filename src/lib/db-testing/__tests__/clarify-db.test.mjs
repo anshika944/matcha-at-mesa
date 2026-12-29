@@ -3,7 +3,7 @@
 import test, { before } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { freshDb, as, addAdmin } from "../harness.mjs";
+import { freshDb, as, addAdmin, sampleSlot } from "../harness.mjs";
 
 const NIDHI = "U0B2DH0MZ2A", ANSHIKA = "U0C3CJ4NT52", CH = "C0CN3CL9Y1Z", SRC = "C04RK5MMX18";
 const sql = (f) => fs.readFileSync(new URL(`../../../../supabase/proposed/${f}`, import.meta.url), "utf8");
@@ -13,7 +13,7 @@ const asUser = (u, q, p = []) => as(db, "authenticated", u.userId ?? u, async (d
 const asAnon = (q, p = []) => as(db, "anon", null, async (d) => (await d.query(q, p)).rows);
 
 before(async () => {
-  db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e"]);
+  db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e"], { sample: true });
   adminA = await addAdmin(db, { role: "admin", slack: ANSHIKA, name: "Anshika" });
   await addAdmin(db, { role: "admin", slack: NIDHI, name: "Nidhi" });
   editor = await addAdmin(db, { role: "editor", slack: null, name: "Editor" });
@@ -22,17 +22,17 @@ before(async () => {
 /** An edition with a drafted digest, ONE story that needs the given fields, a request and a SENT outbox message (slack ts 1800000001.000100). */
 async function world({ fields = ["publisher", "link"], edStatus = "draft_generated", storyStatus = "draft", december = false } = {}) {
   n++;
-  const year = 2040 + n, mo = 1, s = `january-${year}`;
+  const { year, mo, mm, slug: s } = sampleSlot(n);
   const ed = (await svc("insert into public.newsletter_editions (title, slug, month, year, status) values ($1,$2,$3,$4,'draft') returning id", [`T ${s}`, s, mo, year]))[0];
   const sec = (await svc("select id from public.newsletter_sections where edition_id=$1 and section_key='news'", [ed.id]))[0].id;
   const st = (await svc(`insert into public.newsletter_stories (edition_id, section_id, story_type, headline, short_description, full_content, source_type, editorial_status, content_origin, display_order, missing_info)
     values ($1,$2,'news','Original headline','Original summary text here.','Original body','slack',$3,'ai_generated',1,$4) returning id`,
     [ed.id, sec, storyStatus, JSON.stringify(fields.map((f) => ({ field: f, why: "x", origin: "rule" })))]))[0].id;
-  const digestId = `MBD-${year}-01-${year}0101`, root = `18${String(n).padStart(8, "0")}.000100`;
+  const digestId = `MBD-${year}-${mm}-${year}${mm}01`, root = `18${String(n).padStart(8, "0")}.000100`;
   await svc("insert into public.slack_digests (digest_id, edition_key, edition_id, channel_id, root_ts, poster_user_id, poster_app_id, header, ingest_status) values ($1,$2,$3,$4,$5,'U0ARV4NN000','A08SF47R6P4','{}'::jsonb,'drafted')",
-    [digestId, `${year}-01`, ed.id, CH, root]);
+    [digestId, `${year}-${mm}`, ed.id, CH, root]);
   const digestRow = (await svc("select id from public.slack_digests where digest_id=$1", [digestId]))[0].id;
-  const ref = `${year}-01-001`, obTs = `1800000001.${String(n).padStart(6, "0")}`;
+  const ref = `${year}-${mm}-001`, obTs = `1800000001.${String(n).padStart(6, "0")}`;
   await svc("insert into public.digest_items (digest_row_id, ref, section_key, summary_ai, parsed, story_id, processing_status) values ($1,$2,'news','s','{}'::jsonb,$3,'needs_info')", [digestRow, ref, st]);
   const ob = (await svc("insert into public.slack_outbox (kind, dedupe_key, digest_id, channel_id, thread_ts, body) values ('missing_info_request',$1,$2,$3,$4,'x') returning id", [`k${n}`, digestId, CH, root]))[0].id;
   await svc("update public.slack_outbox set status='sending', attempts=1, claimed_at=now() where id=$1", [ob]);
@@ -257,7 +257,7 @@ test("accepting applies ONLY the chosen fields, keeps the old text, marks the st
   assert.deepEqual({ h: s.headline, d: s.short_description, b: s.full_content, u: s.external_url, o: s.content_origin }, { h: "Proposed headline", d: "Original summary text here.", b: "Original body", u: "https://example.com/story", o: "admin_edited" });
   const v = (await svc("select status, applied_fields, applied_before, decided_by from public.story_revisions where id=$1", [r.revision_id]))[0];
   assert.equal(v.status, "accepted"); assert.equal(v.decided_by, adminA.adminId); assert.equal(v.applied_before.headline, "Original headline");
-  assert.equal((await svc("select request_status from public.missing_content_requests where id=$1", [w.reqId]))[0].request_status, "resolved");
+  assert.equal((await svc("select request_status from public.missing_content_requests where id=$1", [w.reqId]))[0].request_status, "responded", "M2: headline and url cannot answer the publisher gap, so the request stays open");
   await assert.rejects(accept(adminA, r.revision_id, ["headline"]), /already accepted/);
 });
 
@@ -370,10 +370,10 @@ test("migration 3e needs 3d first, verify_after_3e is all true, and the rollback
 });
 
 test("the 3e rollback refuses to destroy recorded answers without an explicit backup confirmation", async () => {
-  const d = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e"]);
-  await d.exec("insert into public.newsletter_editions (title, slug, month, year, status) values ('T','january-2041',1,2041,'draft')");
-  const ed = (await d.query("select id from public.newsletter_editions where year=2041")).rows[0].id;
-  await d.exec(`insert into public.slack_digests (digest_id, edition_key, edition_id, channel_id, root_ts, poster_user_id, header, ingest_status) values ('MBD-2041-01-20410101','2041-01','${ed}','${CH}','1800000001.000100','U0ARV4NN000','{}','drafted')`);
+  const d = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e"], { sample: true });
+  await d.exec("insert into public.newsletter_editions (title, slug, month, year, status) values ('T','january-2091',1,2091,'draft')");
+  const ed = (await d.query("select id from public.newsletter_editions where year=2091")).rows[0].id;
+  await d.exec(`insert into public.slack_digests (digest_id, edition_key, edition_id, channel_id, root_ts, poster_user_id, header, ingest_status) values ('MBD-2091-01-20910101','2091-01','${ed}','${CH}','1800000001.000100','U0ARV4NN000','{}','drafted')`);
   await d.exec("insert into public.slack_reply_audit (channel_id, thread_ts, message_ts, slack_user_id, outcome, reason) values ('C0CN3CL9Y1Z','1800000001.000100','1800000050.000100','U0C3CJ4NT52','ignored','x')");
   await assert.rejects(d.exec(sql("down_3e_rollback.sql")), /take a backup/);
   await d.exec("rollback");
@@ -430,4 +430,70 @@ test("revision_is_current: true for a fresh proposal, false after the story is e
   await assert.rejects(asUser(editor.userId ? { userId: (await db.query("insert into auth.users (email) values ('x9@example.test') returning id")).rows[0].id } : editor, "select public.revision_is_current($1)", [r.revision_id]), /only an admin/);
   await assert.rejects(asAnon("select public.revision_is_current($1)", [r.revision_id]), /permission denied/i);
   assert.equal(await isCurrent(adminA, "00000000-0000-0000-0000-000000000000"), null);
+});
+
+// ═════════════════════════ Phase 5 follow-up: blank answers can never move a request on ═════════════════════════
+const reqStatus = async (w) => (await svc("select request_status, responded_at is not null r from public.missing_content_requests where id=$1", [w.reqId]))[0];
+const BLANKS = ["", " ", "   ", "\t", "\n", " \n\t ", "\u00a0", "\u2003", "\u200b", "\u3000", "\ufeff", " \u00a0 \u2009 ", null];
+
+test("blank, whitespace-only, invisible and missing values are refused by the database and leave the request open", async () => {
+  const w = await world({ fields: ["publisher"] });
+  for (const v of BLANKS) {
+    const r = await clar(w, { field: "publisher", value: v });
+    assert.equal(r.result, "ignored", `value ${JSON.stringify(v)} must be ignored`);
+    assert.equal(r.reason, "invalid_value", JSON.stringify(v));
+  }
+  const noValue = await svc("select public.apply_clarification($1::jsonb) as r", [JSON.stringify({ channel: CH, thread_ts: w.root, message_ts: mts(), user: ANSHIKA, ref: w.ref, field: "publisher" })]);
+  assert.equal(noValue[0].r.reason, "invalid_value", "a reply with no value key at all");
+  assert.equal(await count("request_responses", `request_id='${w.reqId}'`), 0, "nothing stored");
+  assert.deepEqual({ ...(await reqStatus(w)) }, { request_status: "sent", r: false }, "still sent, no responded_at");
+  assert.equal(await count("slack_reply_audit", `digest_id='${w.digestId}' and outcome='accepted'`), 0, "no accepted audit row");
+  assert.equal(await count("slack_reply_audit", `digest_id='${w.digestId}' and outcome='ignored' and reason='invalid_value'`), BLANKS.length + 1, "each refusal is audited as ignored");
+});
+
+test("a blank answer does not close the request even when every other field is answered", async () => {
+  const w = await world({ fields: ["publisher", "link"] });
+  assert.equal((await clar(w, { field: "publisher", value: "The Example Times" })).result, "accepted");
+  assert.equal((await clar(w, { field: "link", value: "   " })).reason, "invalid_value");
+  assert.equal((await reqStatus(w)).request_status, "sent", "one real answer and one blank: still open");
+  const last = await clar(w, { field: "link", value: "https://example.com/real" });
+  assert.deepEqual([last.result, last.all_answered], ["accepted", true], "a blank earlier does not use up the field");
+  assert.equal((await reqStatus(w)).request_status, "responded");
+});
+
+test("only a non-empty valid answer is stored, and it is stored trimmed; a duplicate reply and a second answer for the field are ignored", async () => {
+  const w = await world({ fields: ["publisher"] });
+  const m = mts();
+  const a = await clar(w, { message_ts: m, value: "  The Example Times  " });
+  assert.equal(a.result, "accepted");
+  assert.equal((await svc("select value from public.request_responses where request_id=$1", [w.reqId]))[0].value, "The Example Times");
+  assert.equal(reason(await clar(w, { message_ts: m, value: "  The Example Times  " })), "ignored:already_recorded", "same Slack message again");
+  assert.equal(reason(await clar(w, { value: "Another Paper" })), "ignored:request_not_open:responded", "a later different message once the request is responded");
+  assert.equal(await count("request_responses", `request_id='${w.reqId}'`), 1);
+  assert.equal((await reqStatus(w)).request_status, "responded");
+  assert.equal(await count("slack_reply_audit", `digest_id='${w.digestId}' and outcome='accepted'`), 1, "exactly one accepted audit row for the one transition");
+});
+
+test("a partial answer leaves the request sent and the story gaps open, and the audit says accepted only for what was recorded", async () => {
+  const w = await world({ fields: ["publisher", "link", "role_and_company"] });
+  assert.equal((await clar(w, { field: "publisher", value: "The Example Times" })).all_answered, false);
+  assert.equal((await reqStatus(w)).request_status, "sent");
+  const gaps = (await svc("select missing_info from public.newsletter_stories where id=$1", [w.storyId]))[0].missing_info.map((x) => x.field).sort();
+  assert.deepEqual(gaps, ["link", "publisher", "role_and_company"], "an answer never edits the story, so the gaps stay until a revision is accepted");
+  assert.equal(await count("slack_reply_audit", `digest_id='${w.digestId}' and outcome='accepted'`), 1);
+});
+
+test("dashboard-only facts (consent, photo clearance) cannot be answered in chat and never move a request", async () => {
+  const w = await world({ fields: ["student_consent", "photo_clearance"] });
+  for (const f of ["student_consent", "photo_clearance"]) assert.equal(reason(await clar(w, { field: f, value: "yes, confirmed" })), "ignored:dashboard_only_field");
+  assert.equal((await reqStatus(w)).request_status, "sent");
+});
+
+test("an expired request ignores answers, flips to expired once, and stays expired", async () => {
+  const w = await world({ fields: ["publisher"] });
+  const late = await clar(w, { now: "2027-03-01T00:00:00Z" });
+  assert.equal(reason(late), "ignored:request_expired");
+  assert.equal((await reqStatus(w)).request_status, "expired");
+  assert.equal(reason(await clar(w, { now: "2027-03-01T00:00:00Z" })).startsWith("ignored:request_not_open"), true);
+  assert.equal(await count("request_responses", `request_id='${w.reqId}'`), 0);
 });

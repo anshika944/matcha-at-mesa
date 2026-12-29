@@ -8,11 +8,12 @@ What happens before this (collecting, drafting, approving, rewriting) is in [sla
 | Step | Where | Who |
 |---|---|---|
 | 1. Approve or reject every story. "Needs changes" rewrites the story and asks again | Slack | approver |
-| 2. Press **Approve edition**, which appears once nothing is left to do | Slack | approver |
-| 3. Sign in to the dashboard and open the edition | Website | full admin |
-| 4. Check the preview | Website | full admin |
-| 5. Type the edition's name (for example `january-2027`) and press **Publish this edition** | Website | full admin |
-| 6. Tell people it is live | By hand | anyone |
+| 2. Record consent for student and mentor stories on the Consent page | Website | full admin |
+| 3. Press **Approve edition**, which appears once nothing is left to do | Slack | approver |
+| 4. Sign in to the dashboard and open the edition | Website | full admin |
+| 5. Check the preview | Website | full admin |
+| 6. Type the edition's name (for example `january-2027`) and press **Publish this edition** | Website | full admin |
+| 7. Tell people it is live | By hand | anyone |
 
 Rules that hold throughout:
 
@@ -23,14 +24,14 @@ Rules that hold throughout:
 
 ### Gaps
 
-1. **Publishing is not part of the setup.** It needs `FEATURE_PUBLISHING=1`, and the public site shows database editions only with `NEWSLETTER_DATA_SOURCE=supabase`. `npm run setup` checks neither.
+1. **Publishing is not part of the setup.** It needs `FEATURE_PUBLISHING=1` and `automation_settings.publishing_enabled` in the database, and the public site shows database editions only with `NEWSLETTER_DATA_SOURCE=supabase`. `npm run setup` checks neither.
 2. **December 2026 would disappear from the site** when `NEWSLETTER_DATA_SOURCE` changes: today it is shown from `src/data/seed/`, and its database copy is a protected draft that cannot be published.
 3. **Nobody is told** when an edition goes live. There is no Slack or email announcement.
 4. **Text only.** Photos attached in Slack are not added to stories, and the story form has no upload.
 
 ## 2. Plan: fewer steps
 
-Steps 3 to 6 become one button in the same Slack thread:
+Steps 4 to 7 become one button in the same Slack thread:
 
 | Step | Where | Who |
 |---|---|---|
@@ -46,7 +47,7 @@ What has to be built:
 - [ ] A **Publish** button on the "edition approved" message, with a confirmation. Only the two approvers can use it.
 - [ ] The database decides, as for every other button: the edition must be approved, unchanged since the approval, and not expired. The audit row is written first; without it nothing is published.
 - [ ] After publishing, the message shows the public link and who published it. Roll back stays in the dashboard.
-- [ ] `npm run setup` covers `FEATURE_PUBLISHING` and `NEWSLETTER_DATA_SOURCE`.
+- [ ] `npm run setup` covers `FEATURE_PUBLISHING`, `publishing_enabled` and `NEWSLETTER_DATA_SOURCE`.
 - [ ] December 2026 stays visible after the change of data source.
 
 Later, separately: photos (each one needs permission to be published), and an announcement outside the approval thread.
@@ -56,7 +57,5 @@ Later, separately: photos (each one needs permission to be published), and an an
 - May the approvers publish from Slack? Until now publishing was only possible in the dashboard, by a full admin.
 - Is one approver enough for both presses, or must a second person publish?
 - Where is the site hosted, and what calls the collection address every hour?
-- Which work goes first? The branch `remediation/phase5` (23 Dec 2026, not merged) changes the same area: it has its own consent
-  records, on/off switches for approving and publishing, and its own `publish_edition()`, and it locks `january-2027`. It also has different
-  migrations with the same names, 3f and 3g. Only one set can be applied as it is, so the two branches must be combined **before** any
-  migration is applied and before the Publish button is built.
+
+The branch `remediation/phase5` and this work are now combined up to migration 3g. See the last part of [migration-hash-log.md](migration-hash-log.md).

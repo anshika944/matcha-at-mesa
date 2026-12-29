@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { requireAdmin } from "@/lib/admin/auth";
 import { EditionNav } from "@/components/admin/edition-nav";
+import { loadNavCounts } from "@/lib/workflow/attestations";
 import { SECTIONS } from "@/lib/newsletter/sections";
 import { FIELD_TITLE, REVISION_FIELDS, REVISION_STATUS_LABEL, type DiffPart, type RevisionField } from "@/lib/workflow/revision-diff";
 import { canDecideRevisions, FIELD_NAME, loadRevisionDetail, normaliseFields } from "@/lib/workflow/revisions";
@@ -28,7 +29,8 @@ export default async function RevisionReviewPage({ params, searchParams }: { par
   const stale = proposed && d.current === false;
   const blocked = d.closed || d.protectedEdition;
   const changedFields = fields.filter((f) => f.changed).map((f) => f.field);
-  const chosen = normaliseFields(([] as string[]).concat(q.fields ?? [])).filter((f) => changedFields.includes(f));
+  const emptyFields = fields.filter((f) => (f.proposed ?? "").trim() === "").map((f) => f.field);
+  const chosen = normaliseFields(([] as string[]).concat(q.fields ?? [])).filter((f) => changedFields.includes(f) && !emptyFields.includes(f));
   const step = allowed && proposed && !stale && !blocked ? q.step : undefined;
   const unified = q.view === "unified";
   const viewHref = (v: string) => `?view=${v}`;
@@ -36,7 +38,7 @@ export default async function RevisionReviewPage({ params, searchParams }: { par
 
   return (
     <main className="mx-auto max-w-[86rem] px-5 py-10 sm:px-8">
-      <EditionNav slug={slug} title={ed.title} status={ed.status} year={ed.year} active="revisions" />
+      <EditionNav slug={slug} title={ed.title} status={ed.status} year={ed.year} active="revisions" counts={await loadNavCounts(sb, ed.id)} />
       <Link href={`/admin/editions/${slug}/revisions`} className="mt-4 inline-block text-sm text-muted-teal underline underline-offset-2">← All revisions</Link>
       <h2 className="mt-2 font-display text-2xl text-deep-teal">{story.headline}</h2>
       <p className="mt-1 text-sm text-muted-teal">{sectionTitle} · revision {r.revision_no ?? "–"} · created {new Date(r.created_at).toLocaleString("en-IN")} · <Badge variant={r.status === "accepted" ? "green" : proposed ? "tangerine" : "outline"}>{REVISION_STATUS_LABEL[r.status] ?? r.status}</Badge></p>
@@ -109,7 +111,8 @@ export default async function RevisionReviewPage({ params, searchParams }: { par
                   <div className="flex flex-wrap items-center gap-2">
                     {v.adminEdited && <Badge variant="outline">admin-edited since AI draft</Badge>}
                     {v.changed ? <Badge variant="tangerine">proposal differs</Badge> : <Badge variant="outline">unchanged</Badge>}
-                    {allowed && proposed && !stale && !blocked && v.changed && <label className="flex items-center gap-1 text-sm"><input type="checkbox" name="fields" value={f} defaultChecked={chosen.includes(f)} /> Apply</label>}
+                    {allowed && proposed && !stale && !blocked && v.changed && (v.proposed ?? "").trim() !== "" && <label className="flex items-center gap-1 text-sm"><input type="checkbox" name="fields" value={f} defaultChecked={chosen.includes(f)} /> Apply</label>}
+                    {allowed && proposed && !stale && !blocked && v.changed && (v.proposed ?? "").trim() === "" && <span className="text-xs text-muted-teal" data-testid="empty-proposal">The proposal has no text for this field, so it cannot be applied (it would erase the current text).</span>}
                   </div>
                 </div>
                 {unified ? <div className="mt-3"><Diff parts={v.diff} /></div> : (

@@ -1,6 +1,5 @@
--- ROLLBACK for migration 3h only (run BEFORE the 3g rollback). Tested in PGlite only.
--- Without 3h the channels are fixed again, so it refuses to run while other channels are chosen: set them back on the app's Home tab first.
--- guard_settings_protected() keeps its 3h body: it works without 3h.
+-- ROLLBACK for migration 3l only (run BEFORE the 3k rollback). Tested in PGlite only.
+-- Without 3l the channels are fixed again, so it refuses to run while other channels are chosen: set them back on the app's Home tab first.
 begin;
 do $$ begin
   if not exists (select 1 from public.automation_settings where id = 1 and newsletter_channel_id = 'C0CN3CL9Y1Z' and source_channel_ids = '{C04RK5MMX18}') then

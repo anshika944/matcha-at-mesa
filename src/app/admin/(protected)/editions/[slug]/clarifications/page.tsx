@@ -5,6 +5,8 @@ import { requireAdmin } from "@/lib/admin/auth";
 import { EditionNav } from "@/components/admin/edition-nav";
 import { FIELD_NAME, isDashboardOnly, loadClarifications, loadOverview, NEEDS_3E } from "@/lib/workflow/revisions";
 import { loadBundle } from "@/lib/workflow/service";
+import { loadEditionPanel } from "@/lib/workflow/attestations";
+import { BlockerPanel } from "@/components/admin/blocker-panel";
 
 export const dynamic = "force-dynamic";
 const FILTERS = [["all", "All"], ["open", "Open"], ["answered", "Answered"], ["expired", "Expired"], ["resolved", "Resolved"]] as const;
@@ -20,13 +22,15 @@ export default async function ClarificationsPage({ params, searchParams }: { par
   const { slug } = await params; const q = await searchParams;
   const b = await loadBundle(sb, slug); if (!b) notFound();
   const [view, overview] = await Promise.all([loadClarifications(sb, b.edition.id), loadOverview(sb, b.edition.id, b.stories, b.sections, b.requests)]);
+  const panel = await loadEditionPanel(sb, { editionId: b.edition.id, status: b.edition.status, year: (b.edition as { year?: number }).year ?? 0, fallbackBlockers: b.blockers, requests: b.requests });
   const f = FILTERS.some(([k]) => k === q.f) ? (q.f as string) : "all";
   const needle = (q.q ?? "").trim().toLowerCase().slice(0, 80);
   const rows = view.requests.filter((r) => inFilter(r.request_status, f) && (!needle || (r.headline ?? "").toLowerCase().includes(needle) || (r.digest_item_ref ?? "").includes(needle)));
   return (
     <main className="mx-auto max-w-[86rem] px-5 py-10 sm:px-8">
-      <EditionNav slug={slug} title={b.edition.title} status={b.edition.status} year={(b.edition as { year?: number }).year ?? 0} active="clarifications" counts={{ openRequests: overview.openRequests, pendingProposals: overview.pendingProposals }} />
-      <p className="mt-4 max-w-3xl text-sm text-muted-teal">Requests for missing information and the answers approvers gave in the #newsletter-pg thread. <strong>Consent and photo clearance are human attestations made in the dashboard only</strong>: a Slack reply never counts as consent or clearance. Nothing on this page sends anything to Slack.</p>
+      <EditionNav slug={slug} title={b.edition.title} status={b.edition.status} year={(b.edition as { year?: number }).year ?? 0} active="clarifications" counts={{ openRequests: overview.openRequests, pendingProposals: overview.pendingProposals, ...panel.counts }} />
+      <p className="mt-4 max-w-3xl text-sm text-muted-teal">Requests for missing information and the answers approvers gave in the #newsletter-pg thread. <strong>Consent and photo clearance are recorded by a full admin on the <Link href={`/admin/editions/${slug}/consent`} className="underline underline-offset-2">Consent tab</Link> only</strong>: a Slack reply never counts as consent or clearance. Nothing on this page sends anything to Slack.</p>
+      <BlockerPanel slug={slug} p={panel} />
       {!view.available && <p role="status" className="mt-4 rounded-2xl border border-border-mint bg-white p-4 text-sm text-muted-teal">{NEEDS_3E} Requests are shown; received answers and the reply audit are not.</p>}
       <div className="mt-5 flex flex-wrap items-center gap-2" aria-label="Request filter">
         {FILTERS.map(([k, label]) => <Link key={k} href={`?f=${k}${needle ? `&q=${encodeURIComponent(needle)}` : ""}`} aria-current={f === k ? "true" : undefined} className={`rounded-full px-3 py-1.5 text-sm ${f === k ? "bg-deep-teal text-white" : "bg-white ring-1 ring-border-mint"}`}>{label}</Link>)}
@@ -55,7 +59,7 @@ export default async function ClarificationsPage({ params, searchParams }: { par
                 );
               })}
             </ul>
-            {r.dashboardOnly.length > 0 && <p className="mt-2 text-xs text-muted-teal">{r.dashboardOnly.map((x) => FIELD_NAME[x]).join(" and ")}: confirm this on the story page (photo clearance) or by recording your own attestation in the request panel of the Stories tab. A Slack reply is never accepted for it.</p>}
+            {r.dashboardOnly.length > 0 && <p className="mt-2 text-xs text-muted-teal">{r.dashboardOnly.map((x) => FIELD_NAME[x]).join(" and ")}: a full admin records this on the <Link href={`/admin/editions/${slug}/consent`} className="underline underline-offset-2">Consent tab</Link>. A Slack reply is never accepted for it.</p>}
             {r.resolution_note && <p className="mt-2 text-xs text-muted-teal">Resolution note: {r.resolution_note}</p>}
           </li>
         ))}

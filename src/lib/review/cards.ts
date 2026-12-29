@@ -20,6 +20,7 @@ const section = (text: string): Block => ({ type: "section", text: { type: "mrkd
 const note = (text: string): Block => ({ type: "context", elements: [{ type: "mrkdwn", text }] });
 const plain = (text: string) => ({ type: "plain_text", text });
 const link = (base: string | null, path: string, label: string) => (base ? `<${base}${path}|${label}>` : `${label}: use the admin dashboard`);
+const consentLink = (e: ReviewEdition, base: string | null) => link(base, `/admin/editions/${e.slug}/consent`, "Consent page");
 
 export function button(decision: Decision, t: Target, label: string, extra: Record<string, unknown> = {}) {
   return { type: "button", action_id: `review_${decision}`, text: plain(label), value: JSON.stringify(t), ...extra };
@@ -37,7 +38,7 @@ export const storySignature = (s: ReviewStory, e: ReviewEdition) => `${s.version
 
 export function storyCard(s: ReviewStory, e: ReviewEdition, base: string | null): Card {
   const t: Target = { kind: "story", target: s.id, version: s.version };
-  const pos = e.stories.indexOf(s) + 1, needsConsent = s.section === "students" || s.section === "mentors";
+  const pos = e.stories.indexOf(s) + 1, personal = s.section === "students" || s.section === "mentors";
   const open = link(base, `/admin/editions/${e.slug}/stories/${s.id}`, "Edit or check the source");
   const names = s.warnings.filter((w) => w.startsWith("NAME_NOT_IN_SOURCE:")).map((w) => w.slice(19));
   const stale = s.warnings.find((w) => w.startsWith("RELATIVE_DATE:"))?.slice(14);
@@ -52,11 +53,12 @@ export function storyCard(s: ReviewStory, e: ReviewEdition, base: string | null)
     if (decided) blocks.push(note(`${decided} by ${who(s.decided_by)}${s.comment ? `: ${esc(s.comment.slice(0, 300))}` : ""}`));
     if (!decided && s.rewrite === "done") blocks.push(note(`:arrows_counterclockwise: Rewritten after this request: ${esc((s.comment ?? "").slice(0, 300))}`));
     if (s.rewrite === "stopped") blocks.push(note(":warning: This could not be rewritten automatically. Please edit it in the dashboard."));
+    if (personal && s.status !== "rejected" && e.status !== "approved") blocks.push(note(`Consent from the person featured is recorded in the dashboard: ${consentLink(e, base)}`));
     blocks.push(note(open));
     if (e.status !== "approved") {
       const all = [
-        button("approved", t, "Approve", { style: "primary", ...confirmBox(needsConsent
-          ? "You confirm that you checked this against the original message, AND that the person featured has agreed to appear in the newsletter."
+        button("approved", t, "Approve", { style: "primary", ...confirmBox(personal
+          ? "You confirm that you checked this against the original message. This does not record consent: that is done in the dashboard."
           : "You confirm that you checked this against the original message.", "Yes, approve") }),
         button("changes_requested", t, "Needs changes"),
         button("rejected", t, "Reject", { style: "danger" }),
@@ -82,7 +84,7 @@ export function editionCard(e: ReviewEdition, base: string | null): Card {
   }
   const ready = e.blockers.length === 0;
   const text = `*${esc(e.title)}*: ${done} of ${e.stories.length} stories decided.${ready ? " Everything is ready for final approval." : `\nBefore final approval:\n${e.blockers.map((b) => `• ${esc(b)}`).join("\n")}`}`;
-  const blocks: Block[] = [section(text), note(preview)];
+  const blocks: Block[] = [section(text), note(e.blockers.some((b) => /consent|clearance/i.test(b)) ? `${preview} · ${consentLink(e, base)}` : preview)];
   if (ready) blocks.push({ type: "actions", elements: [button("approved", { kind: "edition", target: e.id, version: e.version }, "Approve edition", { style: "primary", ...confirmBox("This approves the whole edition exactly as it is now. Any later edit needs a new approval.", "Yes, approve") })] });
   return { text, blocks };
 }

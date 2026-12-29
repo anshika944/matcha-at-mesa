@@ -7,9 +7,11 @@ import { chromium } from "playwright-core";
 import { seed, query, PASSWORD, ACCOUNTS } from "./browser-seed.mjs";
 
 const BACKEND = "http://127.0.0.1:54399", SITE = "http://127.0.0.1:3100";
-const kids = [];
-const run = (cmd, args, env) => { const c = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: "ignore", shell: process.platform === "win32" }); kids.push(c); return c; };
-const stop = () => { for (const c of kids) { try { spawn("taskkill", ["/pid", String(c.pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* already gone */ } } };
+import { createGuard } from "./lib/process-guard.mjs";
+// Cleanup only stops processes this run spawned, after checking command line, owner and start time (never a port number alone).
+const guard = createGuard({ root: process.cwd(), ports: [3100, 54399] });
+const run = (cmd, args, env) => guard.register(spawn(cmd, args, { env: { ...process.env, ...env }, stdio: "ignore", shell: process.platform === "win32" }));
+const stop = () => { for (const r of guard.stopAll()) if (!r.stopped) console.log("left running:", r.pid, r.reason); };
 const up = async (u, ms) => { const end = Date.now() + ms; while (Date.now() < end) { try { if ((await fetch(u)).status < 500) return true; } catch { /* not yet */ } await new Promise((r) => setTimeout(r, 1000)); } return false; };
 
 const LOCAL_ENV = {
@@ -52,8 +54,8 @@ try {
     await p.waitForFunction(() => !/Signing in/.test(document.body.innerText), null, { timeout: 45000 }).catch(() => {});
     await p.waitForLoadState("networkidle");
   };
-  const ed = async (p, q = "") => { await p.goto(`${SITE}/admin/editions/january-2027${q}`); await settle(p); };
-  const story = async (p, id) => { await p.goto(`${SITE}/admin/editions/january-2027/stories/${id}`); await settle(p); };
+  const ed = async (p, q = "") => { await p.goto(`${SITE}/admin/editions/january-2091${q}`); await settle(p); };
+  const story = async (p, id) => { await p.goto(`${SITE}/admin/editions/january-2091/stories/${id}`); await settle(p); };
   const clickWait = async (p, locator) => {   // server actions: wait for the POST to finish, then for the client-side redirect to settle
     const tag = await locator.evaluate((e) => e.tagName);
     if (tag === "A") { const before = p.url(); await locator.click(); await p.waitForURL((u) => u.href !== before, { timeout: 60000 }).catch(() => {}); }   // first visit to a route compiles it: wait for the URL to change
@@ -69,7 +71,7 @@ try {
   // ── Login ────────────────────────────────────────────────────────────────────────────────────────────────
   await step("unauthenticated visit to /admin redirects to the login page", async () => {
     await nidhi.goto(SITE + "/admin"); ok(/\/admin\/login/.test(nidhi.url()), "no redirect: " + nidhi.url());
-    await nidhi.goto(SITE + `/admin/editions/january-2027`); ok(/\/admin\/login/.test(nidhi.url()), "edition page reachable without login");
+    await nidhi.goto(SITE + `/admin/editions/january-2091`); ok(/\/admin\/login/.test(nidhi.url()), "edition page reachable without login");
   });
   await step("wrong password shows an error and does not sign in", async () => {
     await login(nidhi, "nidhi", "wrong-password"); ok(/\/admin\/login/.test(nidhi.url()), "left the login page"); await nidhi.getByText(/invalid email or password/i).waitFor({ timeout: 20000 }).catch(() => {}); ok(/invalid|incorrect|could not|failed/i.test(await body(nidhi)), "no error text: " + (await body(nidhi)).slice(0, 200));
@@ -101,7 +103,7 @@ try {
   await step("story creation: browser blocks a too-short headline; server rejects it if the browser check is bypassed", async () => {
     await ed(nidhi); await nidhi.selectOption("select[name=section]", "inside"); await nidhi.fill("input[name=headline]", "ab");
     await nidhi.click("text=Create draft story"); await nidhi.waitForTimeout(500);
-    ok(/january-2027(\?|$)/.test(nidhi.url()) && !/stories\//.test(nidhi.url()), "short headline was accepted by the browser");
+    ok(/january-2091(\?|$)/.test(nidhi.url()) && !/stories\//.test(nidhi.url()), "short headline was accepted by the browser");
     await nidhi.evaluate(() => document.querySelector("input[name=headline]").removeAttribute("minlength"));
     await clickWait(nidhi, nidhi.getByText("Create draft story")); ok(/headline must be/i.test(await body(nidhi)), "no server-side validation message");
   });
@@ -128,7 +130,7 @@ try {
   });
 
   await step("draft preview renders every section (including dashboard-created drafts with no category) without an error", async () => {
-    await nidhi.goto(SITE + "/admin/preview/january-2027"); const t = await body(nidhi);
+    await nidhi.goto(SITE + "/admin/preview/january-2091"); const t = await body(nidhi);
     ok(!/Something went wrong/.test(t), "preview crashed"); ok(/Alpha Labs/.test(t) && /Workshop recap/.test(t) && /Student project wins prize/.test(t) && /Mentor spotlight \(edited\)/.test(t), "preview is missing stories: " + t.replace(/\n+/g, " | ").slice(0, 300));
   });
 
@@ -218,7 +220,7 @@ try {
     await query("update public.story_approvals set expires_at = now() - interval '1 minute' where edition_id=$1 and story_id is null", [ids.edition]);
     await ed(nidhi); ok(/expired|lapsed/i.test(await body(nidhi)), "UI does not show expiry: " + (await body(nidhi)).slice(0, 80));
     const f = nidhi.locator("form").filter({ has: nidhi.locator("input[name=confirm]") });
-    if (await f.count()) { await nidhi.fill("input[name=confirm]", "january-2027"); await clickWait(nidhi, f.getByRole("button")); }
+    if (await f.count()) { await nidhi.fill("input[name=confirm]", "january-2091"); await clickWait(nidhi, f.getByRole("button")); }
     const r = await dbOne("select status from public.newsletter_editions where id=$1", [ids.edition]); ok(r.status !== "published", "published with an expired approval");
   });
 
@@ -236,7 +238,7 @@ try {
     const r = await dbOne("select status from public.newsletter_editions where id=$1", [ids.edition]); ok(r.status === "approved", "published with the wrong confirmation");
   });
   await step("explicit manual publish works (local database only) and the edition becomes read-only", async () => {
-    await ed(nidhi); await nidhi.fill("input[name=confirm]", "january-2027"); await clickWait(nidhi, nidhi.locator("form").filter({ has: nidhi.locator("input[name=confirm]") }).getByRole("button"));
+    await ed(nidhi); await nidhi.fill("input[name=confirm]", "january-2091"); await clickWait(nidhi, nidhi.locator("form").filter({ has: nidhi.locator("input[name=confirm]") }).getByRole("button"));
     let r = await dbOne("select status, published_at from public.newsletter_editions where id=$1", [ids.edition]); ok(r.status === "published" && r.published_at, "status " + r.status);
     await story(nidhi, ids.news1); ok(await nidhi.locator("fieldset[disabled] textarea[name=short_description]").count() === 1 && /cannot be edited/i.test(await body(nidhi)), "a published story is still editable in the UI");
   });
@@ -244,7 +246,7 @@ try {
     await ed(nidhi); await nidhi.fill("input[name=note]", "LOCAL TEST rollback"); await clickWait(nidhi, nidhi.getByRole("button", { name: /Roll back/ }));
     const r = await dbOne("select status from public.newsletter_editions where id=$1", [ids.edition]); ok(r.status === "archived", "status " + r.status);
     const ev = await dbOne("select action, note from public.publish_events order by created_at desc limit 1", []); ok(ev.action === "rollback", "no publish_events row");
-    await clickWait(nidhi, (await nidhi.goto(SITE + "/admin/editions/january-2027"), nidhi.getByRole("button", { name: /Roll back/ })));
+    await clickWait(nidhi, (await nidhi.goto(SITE + "/admin/editions/january-2091"), nidhi.getByRole("button", { name: /Roll back/ })));
     const d = await dbOne("select status from public.newsletter_editions where slug='december-2026'", []); ok(d.status === "draft", "December changed: " + d.status);
   });
 
@@ -258,7 +260,7 @@ try {
   // ── Loading and error states ───────────────────────────────────────────────────────────────────────────
   await step("a failing database shows the generic error page with a working Try again", async () => {
     await nidhi.goto(SITE + "/admin"); await fetch(BACKEND + "/__admin/chaos?fail=1");
-    await nidhi.goto(SITE + "/admin/editions/january-2027"); const t = await body(nidhi);
+    await nidhi.goto(SITE + "/admin/editions/january-2091"); const t = await body(nidhi);
     await fetch(BACKEND + "/__admin/chaos?fail=0");
     ok(/Something went wrong|could not/i.test(t) && !/forced failure/.test(t), "no safe error UI: " + t.slice(0, 200));
     const retry = nidhi.getByRole("button", { name: "Try again" }); if (await retry.count()) { await retry.click(); await nidhi.waitForTimeout(1500); await settle(nidhi); ok(/Final edition review/.test(await body(nidhi)), "Try again did not recover"); }
@@ -271,7 +273,7 @@ try {
   });
   await step("unknown edition and malformed story id give a 404/clean error, not a crash", async () => {
     await nidhi.goto(SITE + "/admin/editions/nope-2099"); await nidhi.waitForLoadState("networkidle"); await nidhi.waitForTimeout(800); ok(/not found|404|could not be found/i.test(await body(nidhi)) && !/Final edition review/.test(await body(nidhi)), "unknown edition did not show not-found: " + (await body(nidhi)).slice(0, 150));
-    await nidhi.goto(SITE + "/admin/editions/january-2027/stories/not-a-uuid"); ok(!/stack|at Object|ECONN/i.test(await body(nidhi)), "leaked internals");
+    await nidhi.goto(SITE + "/admin/editions/january-2091/stories/not-a-uuid"); ok(!/stack|at Object|ECONN/i.test(await body(nidhi)), "leaked internals");
   });
   await step("sign out ends the session", async () => {
     await nidhi.goto(SITE + "/admin"); await clickWait(nidhi, nidhi.getByRole("button", { name: "Sign out" })); await nidhi.goto(SITE + "/admin"); ok(/login/.test(nidhi.url()), "still signed in");

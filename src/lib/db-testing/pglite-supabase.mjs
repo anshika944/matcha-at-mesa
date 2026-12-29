@@ -72,15 +72,15 @@ export function pgliteStore(db, { pending = false } = {}) {
     async knownSourceKeys() { return new Map((await q("select s.source_key, d.digest_id from public.digest_item_sources s join public.digest_items i on i.id=s.item_id join public.slack_digests d on d.id=i.digest_row_id where d.ingest_status='drafted'")).map((r) => [r.source_key, r.digest_id])); },
     async ingest(p) { return { status: ok(await sb.rpc("ingest_digest", { p }), "ingest_digest").status }; },
     async createDrafts(p) { return ok(await sb.rpc("create_drafts", { p }), "create_drafts"); },
-    ...(pending ? { async pendingDigests() { return ok(await sb.rpc("pending_digests"), "pending_digests"); } } : {}),   // this and the next five need migration 3f
+    ...(pending ? { async pendingDigests() { return ok(await sb.rpc("pending_digests"), "pending_digests"); } } : {}),   // this and the next five need migration 3j
     async collectState() { return ok(await sb.rpc("collect_state"), "collect_state"); },
     async knownSources(keys) { return ok(await sb.rpc("known_sources", { p_keys: keys }), "known_sources"); },
     async reviewState() { return ok(await sb.rpc("review_state"), "review_state"); },
     async recordCard(c) { ok(await sb.rpc("record_card", { p: c }), "record_card"); },
     async applyClick(c) { return ok(await sb.rpc("apply_review_click", { p: c }), "apply_review_click"); },
-    async channels() { return ok(await sb.rpc("channel_settings"), "channel_settings"); },                                          // these two need migration 3h
+    async channels() { return ok(await sb.rpc("channel_settings"), "channel_settings"); },                                          // these two need migration 3l
     async saveChannels(p) { return ok(await sb.rpc("save_channels", { p }), "save_channels"); },
-    async rewriteWork(storyId) { return ok(await sb.rpc("refine_work", { p_story: storyId ?? null }), "refine_work"); },                // these three need migration 3g
+    async rewriteWork(storyId) { return ok(await sb.rpc("refine_work", { p_story: storyId ?? null }), "refine_work"); },                // these three need migration 3k
     async applyRewrite(p) { return ok(await sb.rpc("apply_rewrite", { p }), "apply_rewrite"); },
     async rewriteFailed(approvalId, code) { ok(await sb.rpc("record_rewrite_failure", { p_approval: approvalId, p_code: code }), "record_rewrite_failure"); },
     async ensureRequests(digestId) { return ok(await sb.rpc("ensure_requests", { p_digest_id: digestId }), "ensure_requests"); },

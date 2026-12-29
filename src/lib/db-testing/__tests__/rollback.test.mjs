@@ -66,11 +66,54 @@ test("rollback script restores the live (migration 1+2) schema exactly and leave
 
 test("rollback of 3a refuses (and changes nothing) once Slack-only approvals exist", async () => {
   const db = await freshDb(["m1", "m2", "p3a", "p3b"]);
-  await db.exec(`insert into public.newsletter_editions (title, slug, month, year, status) values ('T','may-2061',5,2061,'draft')`);
+  await db.exec(`insert into public.newsletter_editions (title, slug, month, year, status) values ('T','may-2094',5,2094,'draft')`);
   await db.exec(`insert into public.story_approvals (edition_id, action, channel, slack_message_ts, slack_user_id, slack_channel_id, slack_thread_ts, expires_at)
-                 select id,'approved','slack','1.1','U0B2DH0MZ2A','C0CN3CL9Y1Z','1.0', now()+interval '1 day' from public.newsletter_editions where slug='may-2061'`);
+                 select id,'approved','slack','1.1','U0B2DH0MZ2A','C0CN3CL9Y1Z','1.0', now()+interval '1 day' from public.newsletter_editions where slug='may-2094'`);
   await assert.rejects(() => db.exec(DOWN));
   await db.exec("rollback").catch(() => {});
   assert.equal((await db.query("select count(*)::int n from public.story_approvals")).rows[0].n, 1, "approval history is preserved");
   assert.equal((await db.query("select to_regclass('public.slack_digests') is not null as t")).rows[0].t, true, "3a objects still present");
+});
+
+// ── M10: rollback safety with dependent data ──────────────────────────────────────────────────────────────────────
+const sqlp = (f) => fs.readFileSync(new URL(`../../../../supabase/proposed/${f}`, import.meta.url), "utf8");
+const seedResolved = async (db) => {
+  await db.exec(`insert into public.newsletter_editions (title, slug, month, year, status) values ('T','may-2094',5,2094,'draft');
+    insert into public.missing_content_requests (edition_id, request_status, requested_from, request_description)
+      select id, 'pending', 'someone', 'need a photo' from public.newsletter_editions where slug='may-2094';
+    update public.missing_content_requests set request_status = 'resolved', resolved_at = now(), resolution_note = 'done by hand';`);
+};
+
+test("M10: rollback of 3a no longer dies on resolved requests; it needs a backup confirmation, keeps them and restores the old list", async () => {
+  const db = await freshDb(["m1", "m2", "p3a", "p3b"]);
+  await seedResolved(db);
+  await assert.rejects(() => db.exec(DOWN), /take a backup/);
+  await db.exec("rollback").catch(() => {});
+  assert.equal((await db.query("select request_status s from public.missing_content_requests")).rows[0].s, "resolved", "nothing changed by the refusal");
+  await db.exec("set app.confirm_backup = 'yes'");
+  await db.exec(DOWN);
+  assert.equal((await db.query("select request_status s from public.missing_content_requests")).rows[0].s, "responded");
+  const b = (await db.query("select request_status, resolution_note from public.rollback_resolved_requests_backup")).rows;
+  assert.deepEqual(b, [{ request_status: "resolved", resolution_note: "done by hand" }], "the original status and note are kept");
+  await assert.rejects(() => db.exec("insert into public.missing_content_requests (edition_id, request_status, requested_from, request_description) select id,'resolved','x','y' from public.newsletter_editions"), /check/i);
+});
+
+test("M10: rollback of 3a refuses while 3d, 3e, 3f or 3g is still applied, and names the order", async () => {
+  const db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d"], { sample: true });
+  await assert.rejects(() => db.exec(DOWN), /roll those back first, newest first/);
+  await db.exec("rollback").catch(() => {});
+  assert.equal((await db.query("select to_regclass('public.slack_digests') is not null t")).rows[0].t, true, "3a objects untouched");
+});
+
+test("M10: the whole chain 3g, 3f, 3e, 3d, 3a rolls back with 3e data present and ends on the live schema", async () => {
+  const live = await freshDb(["m1", "m2"]);
+  const want = await schema(live);
+  const db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e", "p3f", "p3g"], { sample: true });
+  await seedResolved(db);
+  await db.exec("set app.confirm_backup = 'yes'");
+  for (const f of ["down_3g_rollback.sql", "down_3f_rollback.sql", "down_3e_rollback.sql", "down_3d_rollback.sql"]) await db.exec(sqlp(f));
+  await db.exec(DOWN);
+  await db.exec("drop table if exists public.rollback_resolved_requests_backup");
+  const got = await schema(db);
+  for (const k of ["columns", "constraints", "indexes", "triggers", "policies", "rls"]) assert.deepEqual(got[k], want[k], `schema part '${k}' differs after the full chain`);
 });

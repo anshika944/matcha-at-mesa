@@ -32,6 +32,7 @@ export async function runAutomationWith(o: {
     const readers = o.sources;
     await step("collect", async () => { out.collect = await collectStories({ readers, store: o.store as Store, provider: o.provider(), dryRun: o.dryRun, now: o.now }); });
     if (out.collect?.status === "paused_after_failures") out.failures.push("collect_paused");
+    if (out.collect?.status === "edition_locked") out.failures.push("edition_locked");           // due, but the owner has not unlocked it yet
     if (!o.dryRun) await step("draft", async () => {
       const store = o.store as Store & { pendingDigests: NonNullable<PipelineStore["pendingDigests"]> };
       const provider = o.provider();

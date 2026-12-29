@@ -17,7 +17,7 @@ if (args.includes("--stop") || args.includes("--go-live")) {
   if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SECRET_KEY) { console.error("The Supabase values are missing in .env.local. Nothing was changed."); process.exit(1); }
   const r = await setLive(env, on);
   if (!r.ok) { console.error(r.bad.length ? `Not turned on. Still to do:\n${r.bad.map((c) => `  - ${c.name}: ${c.todo}`).join("\n")}` : "The database did not confirm the change. Check automation_settings in Supabase."); process.exit(1); }
-  console.log(on ? "ON. Stories are collected from the collection day (default the 20th) by the next scheduled call." : "OFF. Nothing is collected or posted until you run --go-live again.");
+  console.log(on ? "ON. Stories are collected from the collection day (default the 20th) by the next scheduled call. Approvals are switched on; publishing is not." : "OFF. Nothing is collected or posted, and nothing can be approved, until you run --go-live again.");
   process.exit(0);
 }
 

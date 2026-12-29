@@ -1,9 +1,12 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { headers } from "next/headers";
 import { z } from "zod";
 import { lookupAdmin } from "@/lib/admin/auth";
 import { checkNewPassword } from "@/lib/admin/password-policy";
+import { isAdminAccountEmail } from "@/lib/admin/email-policy";
+import { loginThrottle, clientKey } from "@/lib/admin/login-throttle";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 const credentials = z.object({ email: z.string().trim().toLowerCase().email(), password: z.string().min(1).max(200) });
@@ -13,9 +16,16 @@ export async function signIn(_prev: LoginState, formData: FormData): Promise<Log
   const parsed = credentials.safeParse({ email: formData.get("email"), password: formData.get("password") });
   if (!parsed.success) return { error: "Enter a valid email and password." };
 
+  const client = clientKey(await headers());
+  const gate = loginThrottle.check(parsed.data.email, client);
+  if (!gate.allowed) return { error: `Too many sign-in attempts. Try again in ${Math.ceil(gate.retryAfterSeconds / 60)} minute(s).` };
+  // M7: only addresses on the allowed domain may sign in. Same message as a wrong password: no account probing, and no call to Auth.
+  if (!isAdminAccountEmail(parsed.data.email)) { loginThrottle.failure(parsed.data.email, client); return { error: "Invalid email or password." }; }
+
   const sb = await createSupabaseServerClient();
   const { error } = await sb.auth.signInWithPassword(parsed.data);
-  if (error) return { error: "Invalid email or password." };        // same message for every failure: no account probing
+  if (error) { loginThrottle.failure(parsed.data.email, client); return { error: "Invalid email or password." }; }   // same message for every failure
+  loginThrottle.success(parsed.data.email);
 
   let profile: Awaited<ReturnType<typeof lookupAdmin>>;
   try { profile = await lookupAdmin(sb); } catch { await sb.auth.signOut(); return { error: "Sign-in is temporarily unavailable. Please try again." }; }
@@ -35,6 +45,7 @@ export async function setPassword(_prev: SetPasswordState, formData: FormData): 
   const sb = await createSupabaseServerClient();
   const { data: { user } } = await sb.auth.getUser();
   if (!user) redirect("/admin/login?error=link");
+  if (!isAdminAccountEmail(user.email)) { await sb.auth.signOut(); redirect("/admin/login?error=forbidden"); }   // M7
   let profile: Awaited<ReturnType<typeof lookupAdmin>>;
   try { profile = await lookupAdmin(sb); } catch { return { error: "Could not verify admin access. Please try again." }; }
   if (!profile) { await sb.auth.signOut(); redirect("/admin/login?error=forbidden"); }

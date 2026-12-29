@@ -26,7 +26,7 @@ const slackDecide = (digestRoot, user, decision, comment = null, ts = null, at =
 /** A fresh edition (unique slug) with a digest row pointing at it, and one story per status you ask for. */
 async function world({ status = "draft_generated", stories = [{ status: "approved" }], digest = true } = {}) {
   n++;
-  const month = (n % 12) + 1, year = 2060 + Math.floor(n / 12);
+  const month = (n % 12) + 1, year = 2090 + Math.floor(n / 12);
   const names = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
   const slug = `${names[month - 1]}-${year}`;
   const ed = (await svc("insert into public.newsletter_editions (title, slug, month, year, status) values ($1,$2,$3,$4,'draft') returning id, slug", [`Test ${slug}`, slug, month, year]))[0];
@@ -79,14 +79,14 @@ test("the two data changes in 3a: the source channel is connector-only, and only
 });
 
 test("digest tables reject test digests, bad ids and unverifiable existence claims", async () => {
-  const ins = (id, root, extra = "false") => svc(`insert into public.slack_digests (digest_id, edition_key, channel_id, root_ts, poster_user_id, header, is_test) values ($1,'2041-01',$2,$3,'U0ARV4NN000','{}',${extra})`, [id, CH, root]);
-  await assert.rejects(ins("FIXTURE-MBD-2041-01-20410120", "1900000001.000100"), /check/i);
-  await assert.rejects(ins("TEST-MBD-2041-01-20410120", "1900000002.000100"), /check/i);
-  await assert.rejects(ins("MBD-2041-01-20410120", "1900000003.000100", "true"), /check/i);
-  await assert.rejects(ins("MBD-2041-01-20410120", "bad-ts"), /check/i);
-  await ins("MBD-2041-01-20410120", "1900000004.000100");
-  await assert.rejects(ins("MBD-2041-01-20410120", "1900000005.000100"), /unique|duplicate/i);          // duplicate digest id
-  await assert.rejects(ins("MBD-2041-01-20410121", "1900000004.000100"), /unique|duplicate/i);          // duplicate root ts
+  const ins = (id, root, extra = "false") => svc(`insert into public.slack_digests (digest_id, edition_key, channel_id, root_ts, poster_user_id, header, is_test) values ($1,'2097-01',$2,$3,'U0ARV4NN000','{}',${extra})`, [id, CH, root]);
+  await assert.rejects(ins("FIXTURE-MBD-2097-01-20970120", "1900000001.000100"), /check/i);
+  await assert.rejects(ins("TEST-MBD-2097-01-20970120", "1900000002.000100"), /check/i);
+  await assert.rejects(ins("MBD-2097-01-20970120", "1900000003.000100", "true"), /check/i);
+  await assert.rejects(ins("MBD-2097-01-20970120", "bad-ts"), /check/i);
+  await ins("MBD-2097-01-20970120", "1900000004.000100");
+  await assert.rejects(ins("MBD-2097-01-20970120", "1900000005.000100"), /unique|duplicate/i);          // duplicate digest id
+  await assert.rejects(ins("MBD-2097-01-20970121", "1900000004.000100"), /unique|duplicate/i);          // duplicate root ts
 });
 
 // ═════════════════════════ permissions and RLS ═════════════════════════
@@ -156,43 +156,43 @@ const payload = (digestId, root, refs, srcKeyPrefix) => ({
 const rpc = (name, p) => svc(`select public.${name}($1::jsonb) as r`, [JSON.stringify(p)]).then((r) => r[0].r);
 
 test("ingest_digest is idempotent, atomic and never stores test digests", async () => {
-  const p = payload("MBD-2051-01-20510120", "1951000001.000100", ["2051-01-001", "2051-01-002"], "k1");
+  const p = payload("MBD-2098-01-20980120", "1951000001.000100", ["2098-01-001", "2098-01-002"], "k1");
   assert.equal((await rpc("ingest_digest", p)).status, "stored");
   assert.equal((await rpc("ingest_digest", p)).status, "duplicate_digest");                       // retry is safe
-  assert.equal((await svc("select count(*)::int c from public.digest_items where ref like '2051-01-%'"))[0].c, 2);
+  assert.equal((await svc("select count(*)::int c from public.digest_items where ref like '2098-01-%'"))[0].c, 2);
   // the same source in a different digest: the WHOLE digest is rejected, nothing half-stored
-  const p2 = payload("MBD-2051-02-20510220", "1951000002.000100", ["2051-02-001"], "k1");
-  p2.sources[0].source_key = "k1:2051-01-001";
+  const p2 = payload("MBD-2098-02-20980220", "1951000002.000100", ["2098-02-001"], "k1");
+  p2.sources[0].source_key = "k1:2098-01-001";
   assert.equal((await rpc("ingest_digest", p2)).status, "duplicate_source");
-  assert.equal((await svc("select count(*)::int c from public.slack_digests where digest_id='MBD-2051-02-20510220'"))[0].c, 0);
-  assert.equal((await svc("select count(*)::int c from public.digest_items where ref='2051-02-001'"))[0].c, 0);
-  const t = payload("MBD-2051-03-20510320", "1951000003.000100", ["2051-03-001"], "k3"); t.digest.is_test = true;
+  assert.equal((await svc("select count(*)::int c from public.slack_digests where digest_id='MBD-2098-02-20980220'"))[0].c, 0);
+  assert.equal((await svc("select count(*)::int c from public.digest_items where ref='2098-02-001'"))[0].c, 0);
+  const t = payload("MBD-2098-03-20980320", "1951000003.000100", ["2098-03-001"], "k3"); t.digest.is_test = true;
   await assert.rejects(rpc("ingest_digest", t), /test digests are never stored/);
-  const t2 = payload("FIXTURE-MBD-2051-03-20510320", "1951000004.000100", ["2051-03-001"], "k4");
+  const t2 = payload("FIXTURE-MBD-2098-03-20980320", "1951000004.000100", ["2098-03-001"], "k4");
   await assert.rejects(rpc("ingest_digest", t2), /check/i);
 });
 
 const draft = (ref, over = {}) => ({ ref, outcome: "draft", note: "draft_ready", section_key: "news", story_type: "news", headline: `Headline ${ref}`, short_description: "Summary text here.", full_content: null, external_url: null, source_type: "slack", ai_confidence: 0.8, missing_info: [], ai_original: { claims: [] }, ...over });
 
 test("create_drafts creates an editable DRAFT edition, never approves, is retry-safe, and links sources", async () => {
-  const p = payload("MBD-2052-01-20520120", "1952000001.000100", ["2052-01-001", "2052-01-002", "2052-01-003", "2052-01-004"], "k5");
+  const p = payload("MBD-2099-01-20990120", "1952000001.000100", ["2099-01-001", "2099-01-002", "2099-01-003", "2099-01-004"], "k5");
   await rpc("ingest_digest", p);
-  const drafts = [draft("2052-01-001"), draft("2052-01-002", { missing_info: [{ field: "date", why: "when" }] }), draft("2052-01-003", { outcome: "excluded_privacy", note: "health" }), draft("2052-01-004", { outcome: "duplicate", note: "duplicate of 2052-01-001" })];
-  const r1 = await rpc("create_drafts", { digest_id: "MBD-2052-01-20520120", drafts });
-  assert.equal(r1.slug, "january-2052"); assert.equal(r1.created, 2); assert.equal(r1.skipped, 2);
-  const ed = (await svc("select * from public.newsletter_editions where slug='january-2052'"))[0];
+  const drafts = [draft("2099-01-001"), draft("2099-01-002", { missing_info: [{ field: "date", why: "when" }] }), draft("2099-01-003", { outcome: "excluded_privacy", note: "health" }), draft("2099-01-004", { outcome: "duplicate", note: "duplicate of 2099-01-001" })];
+  const r1 = await rpc("create_drafts", { digest_id: "MBD-2099-01-20990120", drafts });
+  assert.equal(r1.slug, "january-2099"); assert.equal(r1.created, 2); assert.equal(r1.skipped, 2);
+  const ed = (await svc("select * from public.newsletter_editions where slug='january-2099'"))[0];
   assert.equal(ed.status, "draft_generated");
   assert.equal((await svc("select count(*)::int c from public.newsletter_sections where edition_id=$1", [ed.id]))[0].c, 4);
   const stories = await svc("select editorial_status, content_origin, source_reference, dedupe_key, ai_confidence from public.newsletter_stories where edition_id=$1 order by display_order", [ed.id]);
   assert.equal(stories.length, 2);
   assert.ok(stories.every((s) => s.editorial_status === "draft" && s.content_origin === "ai_generated"));    // never approved automatically
   assert.equal((await svc("select count(*)::int c from public.content_sources cs join public.newsletter_stories s on s.id=cs.story_id where s.edition_id=$1 and cs.digest_source_id is not null", [ed.id]))[0].c, 2);
-  const items = Object.fromEntries((await svc("select ref, processing_status, story_id from public.digest_items where ref like '2052-01-%'")).map((i) => [i.ref, i]));
-  assert.equal(items["2052-01-001"].processing_status, "drafted"); assert.equal(items["2052-01-002"].processing_status, "needs_info");
-  assert.equal(items["2052-01-003"].processing_status, "excluded_privacy"); assert.equal(items["2052-01-004"].processing_status, "duplicate");
-  assert.equal(items["2052-01-003"].story_id, null);
+  const items = Object.fromEntries((await svc("select ref, processing_status, story_id from public.digest_items where ref like '2099-01-%'")).map((i) => [i.ref, i]));
+  assert.equal(items["2099-01-001"].processing_status, "drafted"); assert.equal(items["2099-01-002"].processing_status, "needs_info");
+  assert.equal(items["2099-01-003"].processing_status, "excluded_privacy"); assert.equal(items["2099-01-004"].processing_status, "duplicate");
+  assert.equal(items["2099-01-003"].story_id, null);
   // retry: no duplicate stories
-  const r2 = await rpc("create_drafts", { digest_id: "MBD-2052-01-20520120", drafts });
+  const r2 = await rpc("create_drafts", { digest_id: "MBD-2099-01-20990120", drafts });
   assert.equal(r2.created, 0);
   assert.equal((await svc("select count(*)::int c from public.newsletter_stories where edition_id=$1", [ed.id]))[0].c, 2);
 });

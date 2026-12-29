@@ -23,13 +23,13 @@ test("a complete setup passes, and each missing piece is named without revealing
   const cases = [
     [{ "auth.test": res(200, { ok: true }, { "x-oauth-scopes": "chat:write" }) }, /users:read/], [{ C04RK5MMX18: res(200, { ok: false, error: "not_in_channel" }) }, /general_mesa_squad/],
     [{ admin_users: res(200, [{ slack_user_id: "U0B2DH0MZ2A" }]) }, /U0C3CJ4NT52/], [{ "/api/slack/interactions": res(404) }, /404, 401, 401/], [{ "api.anthropic.com": res(401) }, /401/],
-    [{ approval_id: res(400, { code: "42703" }) }, /1 of 7 parts missing/], [{ "news.example.test": () => { throw new TypeError("fetch failed", { cause: 1 }); } }, /could not connect/],
+    [{ approval_id: res(400, { code: "42703" }) }, /1 of 9 parts missing/], [{ protected_editions: res(200, [{ slug: "march-2091" }]) }, /Still locked: march-2091/], [{ "news.example.test": () => { throw new TypeError("fetch failed", { cause: 1 }); } }, /could not connect/],
   ];
   for (const [over, re] of cases) { const bad = await failing(over); assert.equal(bad.length, 1, String(re)); assert.match(`${bad[0].name} ${bad[0].todo}`, re); }
   const chosen = { "id=eq.1": res(200, [{ source_channel_ids: ["C0ONE00001", "C0TWO00001"], newsletter_channel_id: "C0REV00001" }]), C0TWO00001: res(200, { ok: false, error: "not_in_channel" }) };
   assert.deepEqual((await failing(chosen)).map((c) => c.name), ["Bot is in channel C0TWO00001"], "the channels chosen in Slack are checked, not the defaults");
   const none = await failing({}, {});
-  assert.equal(none.length, 8);
+  assert.equal(none.length, 9);
   assert.doesNotMatch(JSON.stringify(await failing({ "": res(500) })), /SECRET-/);
 });
 
@@ -40,15 +40,15 @@ test("going live is refused while anything is missing; stopping always works", a
   assert.equal((await setLive(ENV, false, bad.f)).ok, true);
   const good = world();
   assert.equal((await setLive(ENV, true, good.f)).ok, true);
-  assert.deepEqual(JSON.parse(good.calls.at(-1).body), { enabled: true, notifications_enabled: true });
+  assert.deepEqual(JSON.parse(good.calls.at(-1).body), { enabled: true, notifications_enabled: true, approvals_enabled: true });
   assert.equal((await setLive(ENV, false, world({ automation_settings: res(200, []) }).f)).ok, false, "no row changed is not a success");
 });
 
 test("only missing migrations are listed, an unreachable database is not reported as empty, and the listed files run in order", async () => {
   const none = res(404, { code: "PGRST205" });
   const files = async (over) => (await pendingMigrations(ENV, world(over).f)).map((m) => m.file.slice(8, 16));
-  assert.equal((await files({ "": none })).length, 7);
-  assert.deepEqual(await files({ slack_cards: none, approval_id: res(400, { code: "42703" }), source_channel_ids: res(400, { code: "42703" }) }), ["000003f_", "000003g_", "000003h_"]);
+  assert.equal((await files({ "": none })).length, 9);
+  assert.deepEqual(await files({ slack_cards: none, approval_id: res(400, { code: "42703" }), source_channel_ids: res(400, { code: "42703" }) }), ["000003j_", "000003k_", "000003l_"]);
   await assert.rejects(files({ "": res(401) }), /401/);
   const db = await freshDb(), read = (f) => fs.readFileSync(new URL(`../../supabase/proposed/${f}`, import.meta.url), "utf8");
   await db.exec(`insert into public.slack_channels (slack_channel_id, name) values ('C04RK5MMX18','general_mesa_squad'),('C0CN3CL9Y1Z','newsletter-pg') on conflict do nothing;
@@ -56,7 +56,8 @@ test("only missing migrations are listed, an unreachable database is not reporte
     insert into public.newsletter_stories (edition_id, section_id, story_type, headline, source_type, display_order) select e.id, s.id, 'news', 'S'||g, 'seed', g
       from public.newsletter_editions e join public.newsletter_sections s on s.edition_id=e.id and s.section_key='news', generate_series(1,10) g;`);
   const checks = (await db.exec(databaseSql(MIGRATIONS, read))).at(-1).rows;                 // the one file the owner pastes, exactly as written
-  assert.ok(checks.length > 60);
+  assert.ok(checks.length > 90);
+  assert.deepEqual([...new Set(checks.map((r) => r.part))], ["3a", "3b", "3d", "3e", "3f", "3g", "3j", "3k", "3l"], "every part is checked");
   assert.deepEqual(checks.filter((r) => r.ok !== true), []);
   for (const m of MIGRATIONS) await db.query(`select ${m.column ?? "*"} from public.${m.probe} limit 0`);
 });

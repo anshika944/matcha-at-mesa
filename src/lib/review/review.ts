@@ -44,6 +44,7 @@ const NOTICE: Record<string, string> = {
   unauthorised_user: "Only the newsletter approvers can use these buttons.",
   edition_closed: "This edition is already approved or published. Edit the story in the dashboard to reopen it.",
   blocked: "The edition cannot be approved yet. The last message in this thread lists what is left.",
+  approvals_disabled: "Approvals are switched off at the moment, so nothing was recorded. The owner can switch them on.",
   already_decided: "That decision is already recorded.",
 };
 const REWRITTEN = "The story was rewritten as you asked. Please check the updated message and decide again.";

@@ -6,10 +6,10 @@
  *  - Every reader is locked to ONE channel. createSlackReader only accepts the digest channel C0CN3CL9Y1Z;
  *    createSourceReader reads one channel an approver chose (default #general_mesa_squad). Neither can write.
  *  - The token is passed in by the caller and never logged, returned or placed in an error message.
- *  - No imports: usable from Next server code and from plain node scripts.
+ *  - Only imports the dependency-free constants module: usable from Next server code and from plain node scripts.
  */
-export const DIGEST_CHANNEL_ID = "C0CN3CL9Y1Z";
-const SOURCE_CHANNEL_ID = "C04RK5MMX18";
+import { DIGEST_CHANNEL_ID, SOURCE_CHANNEL_ID } from "./constants.ts";
+export { DIGEST_CHANNEL_ID };
 
 const READ_METHODS = ["auth.test", "conversations.history", "conversations.replies", "conversations.info", "users.info"] as const;
 type ReadMethod = (typeof READ_METHODS)[number];
