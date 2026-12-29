@@ -37,11 +37,12 @@ export function isolationProblems(env = process.env) {
     const v = env[k];
     if (v && !DUMMY.test(v)) bad.push(`${k} holds a value that is not an obvious dummy`);
   }
-  if (/^xox[a-z]-/i.test(env.SLACK_BOT_TOKEN ?? "")) bad.push("SLACK_BOT_TOKEN looks like a real Slack token");
+  for (const k of ["SLACK_BOT_TOKEN", "SLACK_READER_TOKEN", "SLACK_NOTIFIER_TOKEN"]) if (/^xox[a-z]-/i.test(env[k] ?? "")) bad.push(`${k} looks like a real Slack token`);
+  if (env.SLACK_READER_TOKEN && env.SLACK_READER_TOKEN === env.SLACK_NOTIFIER_TOKEN) bad.push("the reader and notifier credentials are the same value");
   if (/^sk-ant-/i.test(env.ANTHROPIC_API_KEY ?? "")) bad.push("ANTHROPIC_API_KEY looks like a real Anthropic key");
   if (/^(eyJ|sb_secret_|sb_publishable_)/.test(env.SUPABASE_SECRET_KEY ?? "")) bad.push("SUPABASE_SECRET_KEY looks like a real Supabase key");
   if (env.AI_PROVIDER === "anthropic") bad.push("AI_PROVIDER is anthropic (tests use the mock provider)");
-  for (const k of ["SLACK_INGEST_ENABLED", "DB_INGEST_ENABLED", "NOTIFY_QUEUE_ENABLED"]) if (/^(1|true)$/i.test(env[k] ?? "")) bad.push(`${k} is on (it would let the app reach Slack or a database)`);
+  for (const k of ["SLACK_INGEST_ENABLED", "DB_INGEST_ENABLED", "NOTIFY_QUEUE_ENABLED", "NOTIFY_SEND_ENABLED", "SOURCE_COLLECT_ENABLED", "INTAKE_ENABLED", "SLACK_INTERACTIONS_ENABLED", "SLACK_REPLY_APPROVAL_ENABLED"]) if (/^(1|true)$/i.test(env[k] ?? "")) bad.push(`${k} is on (it would let the app reach Slack or a database)`);
   return bad;
 }
 export function assertIsolatedEnvironment(env = process.env) {

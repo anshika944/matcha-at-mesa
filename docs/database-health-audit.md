@@ -51,3 +51,15 @@ Do not run `scripts/verify-live.ts`.
 | Unknown live schema drift | A migration could fail partway | Run preflight scripts first. They are read-only |
 | Rows with year outside 2024 to 2100 | 3d constraint failure | Preflight check above |
 | Real editions with a year of 2090 or later | Environment rule in 3d would refuse them in production | Preflight check above |
+
+## Update For The Source Channel Milestone (2026-12-24)
+
+The real database was not accessible from this session, so no real audit was run. No finding below comes from a real database.
+
+| Item | State |
+|---|---|
+| Real database audit | Not run. Needs Gate B and the owner running `preflight_readonly.sql` and the per-migration preflights |
+| New preflight | `preflight_3h_readonly.sql` (tested on a disposable database) |
+| New verify | `verify_after_3h.sql` (tested, and shown to detect a wrong grant and a wrong channel access method) |
+| Expected shape before 3h | 3d to 3g applied. Outbox rows all kind `missing_info_request` with a thread. 3h objects absent |
+| Data touched by 3h | `slack_channels` source row access method only. All other changes are new columns, constraints and functions |

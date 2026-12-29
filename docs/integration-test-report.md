@@ -46,3 +46,7 @@ All results are local. No staging or production system was contacted. Slack was 
 | Real database and migrations | Gates B and D |
 | Slack edits and deletions after ingestion | No test yet, listed as a gap |
 | Publication failure inside `publish_edition()` beyond gate refusals | Only gate refusals tested |
+
+## Update (2026-12-24)
+
+See `staging-integration-report.md`. Local results for the source channel milestone are in `end-to-end-acceptance-report.md`.

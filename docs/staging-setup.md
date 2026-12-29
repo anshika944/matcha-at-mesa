@@ -8,8 +8,8 @@ Nothing here has been created. Creating any item is Gate A and needs the account
 |---|---|---|---|
 | Supabase staging project | Separate data and auth from production | Owner creates. Engineering gets a project-scoped role | Sign-ups disabled, RLS on, no production data copied |
 | Vercel staging project and domain | Separate deployment, staging URL only | Deploy rights on the staging project only | Preview protection on, staging env variables only |
-| Slack staging app | Read `#newsletter-pg` for the reader | Scopes: `groups:history`, `groups:read` (private channel). Nothing else | Bot is a member of `#newsletter-pg` only. Never added to `#general_mesa_squad` |
-| Slack notifier app (second token) | Separate write credential | Scope: `chat:write` | Only `#newsletter-pg`, thread replies, messages labelled `[STAGING TEST]` |
+| Slack reader app (`SLACK_READER_TOKEN`) | Read `#general_mesa_squad` (content source) and replies in `#newsletter-pg` | Read scopes for those two channels only (history and read for the channel type). No write scope | Member of the two channels only. Never used to post |
+| Slack notifier app (`SLACK_NOTIFIER_TOKEN`) | Separate write credential | Scope: `chat:write` | Only `#newsletter-pg`. Never a member of `#general_mesa_squad`. Messages labelled `[STAGING TEST]` |
 | Anthropic staging key | AI proposals | Key with a monthly spend limit | Used only when `AI_PROVIDER=anthropic` |
 | Cron secret | Protects `/api/cron/ingest` | Random value, staging only | Different from production |
 

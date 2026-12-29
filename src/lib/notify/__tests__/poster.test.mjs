@@ -53,12 +53,16 @@ test("the poster source contains no other Slack write or read method and no refe
   assert.doesNotMatch(src, /C04RK5MMX18/);
 });
 
-test("no production source file constructs a poster or reads a notifier token (real Slack posting is not wired)", () => {
+test("only the gated notifier entry point (pipeline/run.ts) constructs a poster or reads the notifier token", () => {
   const roots = ["../../pipeline", "../../../app", "../../../../scripts"];
   const hits = [];
-  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = new URL(`${e.name}${e.isDirectory() ? "/" : ""}`, d); if (e.isDirectory()) { if (e.name !== "__tests__" && e.name !== "node_modules") walk(p); } else if (/\.(ts|tsx|mjs)$/.test(e.name) && /createSlackPoster|SLACK_NOTIFIER_TOKEN|chat\.postMessage/.test(fs.readFileSync(p, "utf8"))) hits.push(e.name); } };
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = new URL(`${e.name}${e.isDirectory() ? "/" : ""}`, d); if (e.isDirectory()) { if (e.name !== "__tests__" && e.name !== "node_modules") walk(p); } else if (/\.(ts|tsx|mjs)$/.test(e.name) && /createSlackPoster|notifierToken\(|chat\.postMessage/.test(fs.readFileSync(p, "utf8"))) hits.push(e.name); } };
   for (const r of roots) walk(new URL(r + "/", import.meta.url));
-  assert.deepEqual(hits, []);
+  assert.deepEqual(hits, ["run.ts"]);
+  const run = fs.readFileSync(new URL("../../pipeline/run.ts", import.meta.url), "utf8");
+  // the poster is built in exactly one function, which first requires the send flag and the database flag
+  assert.equal((run.match(/createSlackPoster\(/g) ?? []).length, 1);
+  assert.match(run, /export async function runNotification[\s\S]*?flags\.notifySend\(\)[\s\S]*?assertSeparateCredentials\(\)[\s\S]*?createSlackPoster\(/);
 });
 
 // ---- notifier orchestration (fake store, fake Slack) ----

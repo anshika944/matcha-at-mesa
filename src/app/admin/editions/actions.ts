@@ -7,6 +7,8 @@ import {
   clearMedia, createRequestForStory, createStory, decideEdition, decideStory, publishEdition, rollbackEdition, saveStory, updateRequest, verifySource, type Result,
 } from "@/lib/workflow/service";
 import { flags } from "@/lib/flags";
+import { acknowledgeSourceChange } from "@/lib/workflow/service";
+import { queueAfter } from "@/lib/workflow/workflow-messages-server";
 import { runIngestion, runDecisionSync } from "@/lib/pipeline/run";
 import type { RequestStatus } from "@/lib/workflow/editorial";
 
@@ -76,7 +78,25 @@ export async function publishAction(formData: FormData) {
   const { sb, admin } = await requireFullAdmin();
   const slug = str(formData, "slug");
   if (!slugOk(slug)) redirect("/admin");
-  done(await publishEdition(sb, admin, slug, str(formData, "confirm").trim()), slug);
+  const r = await publishEdition(sb, admin, slug, str(formData, "confirm").trim());
+  if (r.ok) await queueAfter("publication_confirmation", slug);   // queues the confirmation; posts nothing
+  done(r, slug);
+}
+
+export async function acknowledgeSourceChangeAction(formData: FormData) {
+  const { sb, admin } = await requireFullAdmin();
+  const slug = str(formData, "slug");
+  if (!slugOk(slug)) redirect("/admin");
+  done(await acknowledgeSourceChange(sb, admin, str(formData, "sourceId"), str(formData, "note")), slug);
+}
+
+/** Queues the final-approval request for #newsletter-pg. It approves nothing: approval is recorded in the dashboard by an approver. */
+export async function requestApprovalAction(formData: FormData) {
+  await requireFullAdmin();
+  const slug = str(formData, "slug");
+  if (!slugOk(slug)) redirect("/admin");
+  const q = await queueAfter("approval_request", slug);
+  done(q.queued ? { ok: true, message: "The approval request was queued for #newsletter-pg. It is sent only when sending is switched on." } : { ok: false, error: q.reason === "duplicate" ? "An approval request for this exact draft version is already queued." : "The request could not be queued (the draft message must be delivered first)." }, slug);
 }
 
 export async function rollbackAction(formData: FormData) {

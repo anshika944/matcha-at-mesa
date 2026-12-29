@@ -73,3 +73,17 @@ The last script refuses to run while any of 3d to 3g is applied.
 ## Recovery
 
 Restore the pre-migration backup into a scratch project, compare, then repoint only with owner approval.
+
+## Migration 3h (Source Channel And Draft Workflow)
+
+| Item | State |
+|---|---|
+| File | `20261225000003h_source_channel_and_draft_workflow.sql`, hash `ffcfed264eb76de0` |
+| Rollback | `down_3h_rollback.sql`, hash `58dfe6d6ee457309`. Refuses with data unless a backup is confirmed, then copies new rows to backup tables |
+| 3a, 3b | Unchanged (`a95f32293295dd42`, `6d9ee9379fcc6b18`) |
+| 3c | Still excluded (`a29b935f04e5ac0c`) |
+| 3d to 3g | Unchanged at their latest hashes. 3h replaces three functions (`guard_outbox`, `enqueue_outbox`, `edition_blockers`) with the verbatim bodies plus the new rules |
+| Disposable database tests | 15 tests: apply, outbox rules, source change rules, grants, rollback with data, preflight and verify, hash pins. Whole chain rollback (3h to 3a) matches the original schema |
+| Defect found by these tests | The first rollback draft could not delete outbox rows because of the no-delete trigger. Fixed before pinning the hash |
+| Applied anywhere | No |
+| Order for staging (Gate D) | 3a, 3b, 3d, 3e, 3f, 3g, 3h, each with its preflight before and verify after |

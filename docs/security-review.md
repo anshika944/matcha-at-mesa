@@ -39,3 +39,41 @@ Scope: the local code and tests. Staging behaviour is not verified.
 ## Durable Throttle Recommendation
 
 Use Supabase Auth rate limits as the primary control. If a stricter limit is needed, store attempt counters in a small table keyed by hashed email and IP, or use a managed key-value store from the staging stack. Decide when the staging architecture is chosen.
+
+## Source Channel Milestone Findings (2026-12-24)
+
+| Area | Finding | Status |
+|---|---|---|
+| Channel policy | Enforced in four layers: reader binding (one channel per reader), poster allow-list, outbox constraints (`outbox_only_newsletter_channel`, no source id in a body), and tests that scan the code for any other poster | Done |
+| Credentials | `SLACK_READER_TOKEN` and `SLACK_NOTIFIER_TOKEN` are separate. Equal values are rejected. `SLACK_BOT_TOKEN` is retired and rejected. Errors name the variable and never the value | Done |
+| Unknown delivery | An ambiguous send is never retried. An admin reconciles it | Done, unchanged |
+| Message text | Only the two approvers may be mentioned. No broadcast, channel links or source id. Sample data is labelled | Done |
+| Approval | Verified Slack Approve button or the dashboard, by the two approvers, bound to the edition and draft version. A plain "APPROVED", a reply and a reaction never approve | Tested |
+| Slack signature verification | Implemented for `/api/slack/interactions`: HMAC over the raw body, 5 minute window, constant time, before any parsing. See `slack-approval.md` | Tested |
+| Source edits and deletes | Detected, stored as a hash only, audited, and block approval and publication until a full admin reviews them | Done |
+| New functions | `record_source_change` and `digest_workflow_facts` are service role only. Review functions are full admin only. Anon and signed-in users cannot call the service functions (tested) | Done |
+| Open | Reader token scope in a real workspace is unverified. The source channel is public or private is unknown to this session, so the scope names are a staging check | Staging |
+
+## Routine Hand-Off Findings
+
+| Area | Finding | Status |
+|---|---|---|
+| Authentication | Own secret, 32+ characters, not the cron secret, constant-time, checked before the body is read | Tested |
+| Input | Size and shape limits, strict parser, test data rejected, text never echoed | Tested |
+| Trust | Poster, channel and flags in the body are ignored | Tested |
+| AI authority | Route and `runIntake` import nothing that approves, attests or publishes (scanned by a test) | Tested |
+| Throttling | None per caller. A leaked secret allows repeated drafts, not approval. Add a rate limit at the host in staging | Open |
+| Secret handling | Never in a prompt or log. The routine reads it from its environment | Needs the owner |
+
+## Slack Button Approval Findings
+
+| Area | Finding | Status |
+|---|---|---|
+| Request authenticity | Signature checked first. Wrong secret, tampered body, old or future timestamp, missing headers and no configured secret are refused | Tested |
+| Identity | Slack user must be one of two approvers and have a full admin account | Tested |
+| Staleness | Button is bound to the message, and the message to one draft version. A newer draft refuses it | Tested |
+| Duplicates | Same click twice, or a second approver, changes nothing | Tested |
+| Trace | Every click, accepted or refused, is stored append-only | Tested |
+| One click can publish | By design when publishing is on. Switch it off to keep approval and publication separate | Decision for the owner |
+| Throttling | No per-caller limit on the route. Slack signatures stop unsigned callers. Add a host rate limit in staging | Open |
+| Real Slack | Never contacted. Interactivity setup and a real click are untested | Staging |

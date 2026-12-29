@@ -18,8 +18,13 @@ need("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "browser-safe key");
 need("SUPABASE_SECRET_KEY", "server only; ingestion and decision sync");
 row("NEXT_PUBLIC_SITE_URL", has("NEXT_PUBLIC_SITE_URL") ? "SET" : "not set locally (defaults to localhost; MUST be set in hosting)");
 
-console.log("\nSlack (read-only, #newsletter-pg only)");
-row("SLACK_BOT_TOKEN", has("SLACK_BOT_TOKEN") ? "SET" : "MISSING  (needed only when SLACK_INGEST_ENABLED=1)");
+console.log("\nRoutine hand-off");
+row("INTAKE_SECRET", !has("INTAKE_SECRET") ? "MISSING  (needed only when INTAKE_ENABLED=1)" : process.env.INTAKE_SECRET.length < 32 ? "TOO SHORT (needs 32+ characters)" : process.env.INTAKE_SECRET === process.env.CRON_SECRET ? "INVALID: equals CRON_SECRET" : "SET");
+
+console.log("\nSlack");
+row("SLACK_READER_TOKEN", has("SLACK_READER_TOKEN") ? "SET" : "MISSING  (needed only when SLACK_INGEST_ENABLED=1)");
+row("SLACK_NOTIFIER_TOKEN", has("SLACK_NOTIFIER_TOKEN") ? "SET" : "MISSING  (needed only when NOTIFY_SEND_ENABLED=1)");
+if (has("SLACK_BOT_TOKEN")) row("SLACK_BOT_TOKEN", "RETIRED: use the two credentials above");
 row("SLACK_SIGNING_SECRET", "not used (no inbound Slack endpoint exists)");
 row("SLACK_TRUSTED_APP_IDS", has("SLACK_TRUSTED_APP_IDS") ? "OVERRIDDEN (default A08SF47R6P4 should normally apply)" : "default A08SF47R6P4");
 

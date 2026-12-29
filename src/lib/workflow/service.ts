@@ -206,6 +206,22 @@ export async function updateRequest(sb: SupabaseClient, admin: AdminProfile, id:
   return ok(`Request ${to.replace(/_/g, " ")}.`);
 }
 
+// ───────────────────────────── source messages that changed after collection (migration 3h) ─────────────────────────────
+export type SourceChange = { source_id: string; item_ref: string; story_id: string; headline: string; state: "edited" | "deleted"; changed_at: string | null; acknowledged: boolean; acknowledged_at: string | null; acknowledged_by: string | null; note: string | null };
+/** Empty when migration 3h is not applied or nothing changed. */
+export async function loadSourceChanges(sb: SupabaseClient, editionId: string): Promise<SourceChange[]> {
+  const { data, error } = await sb.rpc("edition_source_changes", { p_edition: editionId });
+  if (error || !Array.isArray(data)) return [];
+  return data as SourceChange[];
+}
+export async function acknowledgeSourceChange(sb: SupabaseClient, admin: AdminProfile, sourceId: string, note: string): Promise<Result> {
+  if (admin.role !== "admin") return fail("Only a full admin can review a changed source.");
+  if (!/^[0-9a-f-]{36}$/i.test(sourceId)) return fail("Source not found.");
+  const { error } = await sb.rpc("acknowledge_source_change", { p_source: sourceId, p_note: note.trim() || null });
+  if (error) return fail(dbReason(error));
+  return ok("Recorded. The change to the source message is marked as reviewed. If the story text needs updating, edit the story: that also withdraws any approval.");
+}
+
 // ───────────────────────────── publishing ─────────────────────────────
 export async function publishEdition(sb: SupabaseClient, admin: AdminProfile, slug: string, confirmSlug: string): Promise<Result> {
   const b = await loadBundle(sb, slug);

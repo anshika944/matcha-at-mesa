@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireFullAdmin } from "@/lib/admin/auth";
+import { queueAfter } from "@/lib/workflow/workflow-messages-server";
 import { acceptRevision, discardRevision, normaliseFields, UUID } from "@/lib/workflow/revisions";
 
 const str = (f: FormData, k: string) => (typeof f.get(k) === "string" ? (f.get(k) as string) : "");
@@ -20,6 +21,7 @@ export async function acceptRevisionAction(formData: FormData) {
   const base = `/admin/editions/${slug}/revisions/${id}`;
   if (str(formData, "confirm") !== "accept") redirect(`${base}?error=${encodeURIComponent("Confirm the acceptance on the confirmation screen first.")}`);
   const r = await acceptRevision(sb, admin, id, normaliseFields(formData.getAll("fields")));
+  if (r.ok) await queueAfter("draft_revised", slug);         // queues the revised-draft message; posts nothing
   revalidatePath(`/admin/editions/${slug}`, "layout");
   redirect(`${base}?${r.ok ? "msg" : "error"}=${encodeURIComponent(r.ok ? r.message : r.error)}`);
 }

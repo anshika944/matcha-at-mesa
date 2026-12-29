@@ -30,6 +30,8 @@ export const MIGRATIONS = {
   p3e: "proposed/20261222000003e_clarifications_and_revisions.sql",
   p3f: "proposed/20261223000003f_attestations_gates_reconciliation.sql",
   p3g: "proposed/20261224000003g_consent_binding_and_reconcile_controls.sql",
+  p3h: "proposed/20261225000003h_source_channel_and_draft_workflow.sql",
+  p3i: "proposed/20261226000003i_slack_button_approval.sql",
 };
 
 /** Fresh database with migrations 1 and 2 (the LIVE state), plus any proposed ones asked for. */

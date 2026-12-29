@@ -1,15 +1,16 @@
 /**
- * READ-ONLY Slack Web API client for the digest channel.
+ * READ-ONLY Slack Web API client (the READER credential, SLACK_READER_TOKEN).
  *
  * Safety properties (all enforced here and tested):
  *  - Only four read methods exist. There is no function that can post, edit, delete, react, invite or join.
- *  - Every channel-scoped call is locked to the digest channel C0CN3CL9Y1Z. Any other channel id,
- *    including #general_mesa_squad, throws before a request is built.
+ *  - Each reader is locked to ONE channel, chosen from the read allow-list: the source channel #general_mesa_squad
+ *    (C04RK5MMX18) or the newsletter channel #newsletter-pg (C0CN3CL9Y1Z, to read replies to our own messages).
+ *    Any other channel id throws before a request is built.
  *  - The token is passed in by the caller and never logged, returned or placed in an error message.
  *  - Only imports the dependency-free constants module: usable from Next server code and from plain node scripts.
  */
-import { DIGEST_CHANNEL_ID } from "./constants.ts";
-export { DIGEST_CHANNEL_ID };
+import { DIGEST_CHANNEL_ID, NEWSLETTER_CHANNEL_ID, SOURCE_CHANNEL_ID, READ_CHANNEL_IDS } from "./constants.ts";
+export { DIGEST_CHANNEL_ID, NEWSLETTER_CHANNEL_ID, SOURCE_CHANNEL_ID };
 
 const READ_METHODS = ["auth.test", "conversations.history", "conversations.replies", "conversations.info"] as const;
 type ReadMethod = (typeof READ_METHODS)[number];
@@ -58,8 +59,8 @@ export type ReaderOptions = {
 export type Page<T> = { items: T[]; complete: boolean; pages: number };
 
 export function createSlackReader(opts: ReaderOptions) {
-  const channel = opts.channelId ?? DIGEST_CHANNEL_ID;
-  if (channel !== DIGEST_CHANNEL_ID) throw new Error("This reader is locked to the digest channel.");
+  const channel = opts.channelId ?? NEWSLETTER_CHANNEL_ID;
+  if (!READ_CHANNEL_IDS.includes(channel)) throw new Error("This reader may only be bound to the source channel or the newsletter channel.");
   if (!opts.token || !/^xox[bp]-/.test(opts.token)) throw new Error("A Slack bot token (xoxb-…) is required.");
   const fetchImpl = (opts.fetchImpl ?? ((url, init) => fetch(url, init))) as FetchLike;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -69,8 +70,8 @@ export function createSlackReader(opts: ReaderOptions) {
 
   async function call(method: ReadMethod, params: Record<string, string | number | undefined> = {}) {
     if (!(READ_METHODS as readonly string[]).includes(method)) throw new Error(`Method not allowed: ${method}`);
-    if (typeof params.channel === "string" && params.channel !== DIGEST_CHANNEL_ID) {
-      throw new Error("Refusing to call Slack for a channel other than the digest channel.");
+    if (typeof params.channel === "string" && params.channel !== channel) {
+      throw new Error("Refusing to call Slack for a channel other than the one this reader is bound to.");
     }
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") qs.set(k, String(v));
@@ -142,6 +143,22 @@ export function createSlackReader(opts: ReaderOptions) {
     replies(threadTs: string) {
       if (!/^\d{10}\.\d{6}$/.test(threadTs)) throw new Error("Invalid thread timestamp.");
       return paged("conversations.replies", { ts: threadTs });
+    },
+    /**
+     * One message by timestamp, for edit and deletion checks. `found:false` means Slack no longer returns it (deleted, or not visible).
+     * A thread reply is looked up through its thread. A failed lookup throws: never treat an error as a deletion.
+     */
+    async messageAt(ts: string, threadTs?: string | null): Promise<{ found: true; message: SlackRawMessage } | { found: false }> {
+      if (!/^\d{10}\.\d{6}$/.test(ts)) throw new Error("Invalid message timestamp.");
+      if (threadTs && threadTs !== ts) {
+        if (!/^\d{10}\.\d{6}$/.test(threadTs)) throw new Error("Invalid thread timestamp.");
+        const b = await call("conversations.replies", { channel, ts: threadTs, oldest: ts, latest: ts, inclusive: "true", limit: 5 });
+        const m = (Array.isArray(b.messages) ? (b.messages as SlackRawMessage[]) : []).find((x) => x.ts === ts && x.subtype !== "tombstone");
+        return m ? { found: true, message: m } : { found: false };
+      }
+      const b = await call("conversations.history", { channel, oldest: ts, latest: ts, inclusive: "true", limit: 1 });
+      const m = (Array.isArray(b.messages) ? (b.messages as SlackRawMessage[]) : []).find((x) => x.ts === ts);
+      return m ? { found: true, message: m } : { found: false };
     },
   };
 }

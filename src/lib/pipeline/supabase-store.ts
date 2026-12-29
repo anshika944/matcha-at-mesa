@@ -33,6 +33,22 @@ export function createSupabaseStore(sb: SupabaseClient): PipelineStore {
       const r = unwrap(await sb.rpc("enqueue_outbox", { p }), "enqueue_outbox") as { status: "queued" | "duplicate" };
       return { status: r.status };
     },
+    async workflowFacts(digestId) {
+      const r = await sb.rpc("digest_workflow_facts", { p_digest_id: digestId });
+      // Migration 3h not applied yet: no app-collected digests exist, so behave as before.
+      if (r.error && (r.error.code === "PGRST202" || /could not find the function|does not exist/i.test(r.error.message))) return null;
+      if (r.error) throw new Error("digest_workflow_facts failed");
+      return r.data as never;
+    },
+    async listSourcesToCheck() {
+      const rows = unwrap(await sb.from("digest_item_sources").select("source_key, message_ts, thread_ts, text_verbatim, source_state, digest_items(newsletter_stories(editorial_status, newsletter_editions(status)))").eq("source_kind", "slack").neq("source_state", "deleted"), "sources to check") as unknown as { source_key: string; message_ts: string | null; thread_ts: string | null; text_verbatim: string | null; digest_items: { newsletter_stories: { newsletter_editions: { status: string } | null } | null } | null }[];
+      return rows.filter((r) => r.message_ts && r.text_verbatim !== null && r.digest_items?.newsletter_stories?.newsletter_editions && REVIEW_STATES.includes(r.digest_items.newsletter_stories.newsletter_editions.status))
+        .map((r) => ({ source_key: r.source_key, message_ts: r.message_ts as string, thread_ts: r.thread_ts, text_verbatim: r.text_verbatim as string }));
+    },
+    async recordSourceChange(key, state, newHash) {
+      const r = unwrap(await sb.rpc("record_source_change", { p_source_key: key, p_state: state, p_new_hash: newHash ?? null }), "record_source_change") as { result: string };
+      return { result: r.result };
+    },
     async openDigests() {
       const rows = unwrap(await sb.from("slack_digests").select("digest_id, root_ts, newsletter_editions(status)").eq("ingest_status", "drafted"), "open digests") as unknown as { digest_id: string; root_ts: string; newsletter_editions: { status: string } | null }[];
       return rows.filter((r) => r.newsletter_editions && REVIEW_STATES.includes(r.newsletter_editions.status)).map((r) => ({ digest_id: r.digest_id, root_ts: r.root_ts }));

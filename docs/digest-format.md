@@ -1,5 +1,8 @@
 # MATCHA_NEWSLETTER_DIGEST_V1: format and parser rules
 
+> **Channel policy updated 2026-12-24.** `#general_mesa_squad` (C04RK5MMX18) is now the READ-ONLY content source, read by the app with `SLACK_READER_TOKEN`. `#newsletter-pg` (C0CN3CL9Y1Z) is the only channel the app writes to, with `SLACK_NOTIFIER_TOKEN`. Statements below that say the app never reads `#general_mesa_squad`, or that one bot token is used, describe the earlier design. See `slack-architecture.md` section 0.
+
+
 The Claude routine "Mesa Brief monthly intake and proposals" reads `#general_mesa_squad` through the Claude Slack
 connector and posts a **digest** in `#newsletter-pg`. The Matcha backend (a later phase, using the custom bot token, which
 only ever touches `#newsletter-pg`) reads that digest. This document is the contract between the two.

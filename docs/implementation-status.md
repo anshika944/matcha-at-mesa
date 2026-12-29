@@ -1,5 +1,8 @@
 # Matcha at Mesa: automation implementation status (16 Dec 2026)
 
+> **Channel policy updated 2026-12-24.** `#general_mesa_squad` (C04RK5MMX18) is now the READ-ONLY content source, read by the app with `SLACK_READER_TOKEN`. `#newsletter-pg` (C0CN3CL9Y1Z) is the only channel the app writes to, with `SLACK_NOTIFIER_TOKEN`. Statements below that say the app never reads `#general_mesa_squad`, or that one bot token is used, describe the earlier design. See `slack-architecture.md` section 0.
+
+
 Nothing here is deployed, published, applied to the live database, or sent to Slack. Status words are used strictly:
 
 - **Implemented**: code exists, type-checks, lints, and its pure logic is unit-tested.

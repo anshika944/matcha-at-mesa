@@ -17,6 +17,6 @@ None of these items is done. Each external item waits for its gate.
 | 11 | One `[STAGING TEST]` message to `#newsletter-pg` | C | No |
 | 12 | Synthetic cycle: intake, clarification, proposal, consent, approval, publish to staging site | B, C, E | No |
 | 13 | Desktop and mobile rendering of the staged newsletter | E | No |
-| 14 | `#general_mesa_squad` shows no activity from the app | B | No |
+| 14 | `#general_mesa_squad` shows no posts, reactions or edits from the app (it is read only) | C | No |
 
 Rollback: redeploy the previous Vercel build, run the down scripts in order on staging or restore the staging backup, and turn every flag back to `0`.

@@ -127,7 +127,7 @@ export type DigestHeader = {
   scan: { channel_id: string; from: string; to: string };
   item_count: number;
   excluded_count: number;
-  generated_by: "routine";
+  generated_by: "routine" | "collector";
   test?: boolean;
 };
 

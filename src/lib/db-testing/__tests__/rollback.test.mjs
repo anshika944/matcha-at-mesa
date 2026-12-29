@@ -105,15 +105,15 @@ test("M10: rollback of 3a refuses while 3d, 3e, 3f or 3g is still applied, and n
   assert.equal((await db.query("select to_regclass('public.slack_digests') is not null t")).rows[0].t, true, "3a objects untouched");
 });
 
-test("M10: the whole chain 3g, 3f, 3e, 3d, 3a rolls back with 3e data present and ends on the live schema", async () => {
+test("M10: the whole chain 3i, 3h, 3g, 3f, 3e, 3d, 3a rolls back with 3e data present and ends on the live schema", async () => {
   const live = await freshDb(["m1", "m2"]);
   const want = await schema(live);
-  const db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e", "p3f", "p3g"], { sample: true });
+  const db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e", "p3f", "p3g", "p3h", "p3i"], { sample: true });
   await seedResolved(db);
   await db.exec("set app.confirm_backup = 'yes'");
-  for (const f of ["down_3g_rollback.sql", "down_3f_rollback.sql", "down_3e_rollback.sql", "down_3d_rollback.sql"]) await db.exec(sqlp(f));
+  for (const f of ["down_3i_rollback.sql", "down_3h_rollback.sql", "down_3g_rollback.sql", "down_3f_rollback.sql", "down_3e_rollback.sql", "down_3d_rollback.sql"]) await db.exec(sqlp(f));
   await db.exec(DOWN);
-  await db.exec("drop table if exists public.rollback_resolved_requests_backup");
+  await db.exec("drop table if exists public.rollback_resolved_requests_backup, public.rollback_3h_outbox_backup, public.rollback_3h_source_backup");
   const got = await schema(db);
   for (const k of ["columns", "constraints", "indexes", "triggers", "policies", "rls"]) assert.deepEqual(got[k], want[k], `schema part '${k}' differs after the full chain`);
 });

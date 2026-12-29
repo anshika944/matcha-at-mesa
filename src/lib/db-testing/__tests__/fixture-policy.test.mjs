@@ -13,10 +13,12 @@ import path from "node:path";
 const ROOT = new URL("../../../../", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const REAL_YEAR_FILES = new Set([
   "src/lib/db-testing/__tests__/phase5-step2-db.test.mjs",
+  "src/lib/pipeline/__tests__/slack-approval-e2e.test.mjs",
   "src/lib/db-testing/__tests__/outbox.test.mjs",
   "src/lib/pipeline/__tests__/publish-3f-e2e.test.mjs",
   "src/lib/db-testing/__tests__/isolation.test.mjs",
-  "src/lib/pipeline/__tests__/full-workflow-e2e.test.mjs",   // tests the isolation module itself
+  "src/lib/pipeline/__tests__/full-workflow-e2e.test.mjs",
+  "src/lib/pipeline/__tests__/source-workflow-e2e.test.mjs",   // the source-channel workflow, through to publication
 ]);
 const PROTECTED_FILES = new Set([
   "src/lib/db-testing/__tests__/phase5-step2-db.test.mjs", "src/lib/db-testing/__tests__/phase5-step1-db.test.mjs", "src/lib/db-testing/__tests__/outbox.test.mjs",

@@ -152,3 +152,28 @@ Nothing is applied anywhere. 3a (`a95f32293295dd42`), 3b (`6d9ee9379fcc6b18`), 3
 |---|---|---|---|
 | 20261222000003e_clarifications_and_revisions.sql | `72d645ae0be76b09` | `7b01905ae97060e9` | apply_clarification refuses blank, whitespace and invisible-only answers (`invalid_value`) and stores the trimmed value. accept_revision resolves a request only when every needed field has an answer and none is dashboard-only. Audit detail records `requests_resolved` and `gaps_remaining` |
 | verify_after_3e.sql | `487d9f41322f8920` | `84e2ed4f4d0aae8d` | One new check for the blank-answer and request-closure behaviour |
+
+# Step 6: Source Channel And Draft Workflow (3h)
+
+Nothing is applied anywhere. 3a (`a95f32293295dd42`), 3b (`6d9ee9379fcc6b18`), 3d (`20e70e04e31de040`), 3e (`7b01905ae97060e9`), 3f (`d7f5a1fa5c5021f2`) and 3g (`a39a93d0ff16ad55`) are byte-identical to Step 5. 3c stays excluded (`a29b935f04e5ac0c`). `down_3a_3b_3c_rollback.sql` is unchanged (`d4c8a3edeed0f178`). 3h is a new file that replaces functions of 3d, 3f and 3g instead of editing them.
+
+| File | Step 5 | Step 6 | Why |
+|---|---|---|---|
+| 20261225000003h_source_channel_and_draft_workflow.sql | none | `ffcfed264eb76de0` | Channel policy change: `#general_mesa_squad` is the read-only source, `#newsletter-pg` the only write target. Adds collected digests, the draft_shared thread rule, five outbox kinds and source edit and delete tracking |
+| down_3h_rollback.sql | none | `58dfe6d6ee457309` | Refuses with data unless a backup is confirmed, copies new rows to backup tables, restores the 3g, 3f and 3d function bodies |
+| preflight_3h_readonly.sql | none | new | Confirms 3d to 3g are applied and 3h objects are absent |
+| verify_after_3h.sql | none | new | Channel policy, constraints, functions and grants |
+
+Rollback order is now 3h, 3g, 3f, 3e, 3d, then 3a to 3c. A test runs the whole chain with data present and compares the schema with the live m1 and m2 schema.
+
+# Step 7: Slack Button Approval (3i)
+
+Nothing is applied anywhere. 3a to 3h, 3c (excluded) and the earlier rollbacks are byte-identical to Step 6.
+
+| File | Step 6 | Step 7 | Why |
+|---|---|---|---|
+| 20261226000003i_slack_button_approval.sql | none | `7e061c62c005c156` | `slack_interactions` (append-only), `apply_slack_button`, `publish_slack_approved`, service role only |
+| down_3i_rollback.sql | none | `121d0afbedd4ad0d` | Refuses with recorded clicks unless a backup is confirmed |
+| preflight_3i_readonly.sql, verify_after_3i.sql | none | new | Checks 3h is applied, both approvers have admin accounts, grants and function checks |
+
+Rollback order is now 3i, 3h, 3g, 3f, 3e, 3d, then 3a to 3c.

@@ -74,6 +74,10 @@ export function pgliteStore(db) {
     async createDrafts(p) { return ok(await sb.rpc("create_drafts", { p }), "create_drafts"); },
     async ensureRequests(digestId) { return ok(await sb.rpc("ensure_requests", { p_digest_id: digestId }), "ensure_requests"); },
     async enqueueOutbox(p) { return ok(await sb.rpc("enqueue_outbox", { p }), "enqueue_outbox"); },
+    async digestIdForEdition(slug) { return (await q("select d.digest_id from public.slack_digests d join public.newsletter_editions e on e.id=d.edition_id where e.slug=$1 order by d.ingested_at desc limit 1", [slug]))[0]?.digest_id ?? null; },
+    async workflowFacts(digestId) { const r = await sb.rpc("digest_workflow_facts", { p_digest_id: digestId }); if (r.error && /does not exist/i.test(r.error.message)) return null; return ok(r, "digest_workflow_facts"); },
+    async listSourcesToCheck() { return q("select s.source_key, s.message_ts, s.thread_ts, s.text_verbatim from public.digest_item_sources s join public.digest_items i on i.id=s.item_id join public.newsletter_stories st on st.id=i.story_id join public.newsletter_editions e on e.id=st.edition_id where s.source_kind='slack' and s.source_state <> 'deleted' and e.status in ('draft','draft_generated','content_ready','awaiting_admin_approval','changes_requested','approved')"); },
+    async recordSourceChange(key, state, newHash) { return ok(await sb.rpc("record_source_change", { p_source_key: key, p_state: state, p_new_hash: newHash ?? null }), "record_source_change"); },
     async openDigests() { return q("select d.digest_id, d.root_ts from public.slack_digests d join public.newsletter_editions e on e.id=d.edition_id where d.ingest_status='drafted' and e.status in ('draft','draft_generated','content_ready','awaiting_admin_approval','changes_requested','approved')"); },
     async applyDecision(a) { return ok(await sb.rpc("apply_slack_decision", { p_channel: a.channel, p_thread_ts: a.threadTs, p_message_ts: a.messageTs, p_user: a.user, p_decision: a.decision, p_comment: a.comment, p_message_at: a.messageAt }), "apply_slack_decision"); },
   };
@@ -99,7 +103,7 @@ export function pgliteClarifyStore(db, { now } = {}) {
   const q = async (sql) => { await db.exec("set role service_role"); try { return (await db.query(sql)).rows; } finally { await db.exec("reset role"); } };
   return {
     async openThreads() {
-      return q("select d.digest_id, d.channel_id, d.root_ts, min(o.slack_ts) as outbox_ts from public.slack_digests d join public.slack_outbox o on o.digest_id = d.digest_id and o.status = 'sent' join public.newsletter_editions e on e.id = d.edition_id where e.status not in ('published','archived') group by d.digest_id, d.channel_id, d.root_ts");
+      return q("select d.digest_id, d.channel_id, d.root_ts, min(o.slack_ts) as outbox_ts from public.slack_digests d join public.slack_outbox o on o.digest_id = d.digest_id and o.status = 'sent' and o.kind = 'missing_info_request' join public.newsletter_editions e on e.id = d.edition_id where e.status not in ('published','archived') group by d.digest_id, d.channel_id, d.root_ts");
     },
     async applyClarification(a) { return ok(await sb.rpc("apply_clarification", { p: { ...a, ...(now ? { now: now().toISOString() } : {}) } }), "apply_clarification"); },
     async listWork(limit) { return ok(await sb.rpc("list_regeneration_work", { p_limit: limit }), "list_regeneration_work"); },

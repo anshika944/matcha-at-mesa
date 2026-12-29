@@ -1,5 +1,8 @@
 # Notifications, Phase 1 (local only)
 
+> **Channel policy updated 2026-12-24.** `#general_mesa_squad` (C04RK5MMX18) is now the READ-ONLY content source, read by the app with `SLACK_READER_TOKEN`. `#newsletter-pg` (C0CN3CL9Y1Z) is the only channel the app writes to, with `SLACK_NOTIFIER_TOKEN`. Statements below that say the app never reads `#general_mesa_squad`, or that one bot token is used, describe the earlier design. See `slack-architecture.md` section 0.
+
+
 **Status (2026-12-21):** built and tested LOCALLY against PGlite and a recording fake Slack. Nothing here has been applied to Supabase, nothing has been sent to Slack, no Slack permission or token has changed, no flag is on. Real Slack posting is **not wired** and needs the owner's separate approval.
 
 ## Channel policy (decided by the owner)

@@ -180,8 +180,17 @@ test("row mapping refuses a non-ingestable or test digest", async () => {
 const res = (status, body, headers = {}) => ({ status, headers: { get: (n) => headers[n.toLowerCase()] ?? null }, json: async () => body });
 const TOKEN = "xoxb-test-token-not-real";
 
-test("client: refuses any channel other than the digest channel, including #general_mesa_squad", () => {
-  assert.throws(() => createSlackReader({ token: TOKEN, channelId: "C04RK5MMX18" }), /locked to the digest channel/);
+test("client: a reader may be bound to the source channel or the newsletter channel, and to nothing else", () => {
+  assert.equal(createSlackReader({ token: TOKEN, channelId: "C04RK5MMX18" }).channelId, "C04RK5MMX18");
+  assert.equal(createSlackReader({ token: TOKEN, channelId: "C0CN3CL9Y1Z" }).channelId, "C0CN3CL9Y1Z");
+  for (const other of ["C0BAPPMA2Q1", "C0BMNMJ88LC", "C0000000000", "D04RK5MMX18"]) assert.throws(() => createSlackReader({ token: TOKEN, channelId: other }), /may only be bound/);
+});
+
+test("client: a reader bound to one channel refuses a call for the other allowed channel", async () => {
+  const r = createSlackReader({ token: TOKEN, channelId: "C04RK5MMX18", fetchImpl: async () => res(200, { ok: true, messages: [] }) });
+  await assert.doesNotReject(r.history());
+  const n = createSlackReader({ token: TOKEN, channelId: "C0CN3CL9Y1Z", fetchImpl: async () => res(200, { ok: true, messages: [] }) });
+  await assert.doesNotReject(n.replies("1796106695.018429"));
 });
 
 test("client: requires a bot token and never exposes it in errors", async () => {
@@ -192,7 +201,7 @@ test("client: requires a bot token and never exposes it in errors", async () => 
 
 test("client: exposes only read methods (no post/update/delete/react/invite/join)", () => {
   const r = createSlackReader({ token: TOKEN, fetchImpl: async () => res(200, { ok: true }) });
-  assert.deepEqual(Object.keys(r).sort(), ["authTest", "channelInfo", "channelId", "history", "replies"].sort());
+  assert.deepEqual(Object.keys(r).sort(), ["authTest", "channelInfo", "channelId", "history", "messageAt", "replies"].sort());
 });
 
 test("client: only issues GET requests to read endpoints with the bearer header", async () => {

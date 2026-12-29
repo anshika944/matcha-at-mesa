@@ -1,28 +1,34 @@
-# Matcha at Mesa — Slack workflow architecture (v3: digest routine + single bot channel)
+# Matcha At Mesa: Slack Workflow Architecture (v4: Source Channel Collector And Single Write Channel)
 
 Status: **PLAN — nothing here is built, applied, or sent.** Phase 1 (Supabase, RLS, admin sign-in, December draft) is preserved unchanged; everything below is additive. Code that exists: the pure digest parser, a read-only Slack client, and a dry-run ingestion module (see `docs/implementation-status.md`). No Slack message has ever been sent by any of it, and nothing writes to the database unless `DB_INGEST_ENABLED=1` and migration 3a is applied. Anything labelled **PROPOSED** is not implemented and is not in the live database.
 
-## 0. Two channels, two access methods (approved architecture)
+## 0. Two Channels, Two Credentials (Updated 2026-12-24)
 
 | | `#general_mesa_squad` (`C04RK5MMX18`) | `#newsletter-pg` (`C0CN3CL9Y1Z`) |
 |---|---|---|
-| Role | Where Mesa staff post raw news and updates (content source) | Digest hand-off, missing-content requests, draft preview, approvals |
-| Read by | The Claude routine "Mesa Brief monthly intake and proposals", through **Claude's Slack connector** | The **Matcha at Mesa Bot** (`U0CSTT05THP`, bot id `B0CSRQYSLCA`) |
-| Written by | Staff | The routine (posts the digest as the authorised account `U0ARV4NN000`), the bot, and the two approvers |
-| Bot access | **None. The bot must never read, join or be invited to this channel.** | Read and post (the only channel the bot touches) |
+| Role | Content source. Staff post news and updates | Draft sharing, missing-info questions, clarification replies, revised drafts, approval requests, publication confirmation |
+| App access | **Read only**: messages, threads, permalinks, edit and delete checks | Read replies, and the only channel the app writes to |
+| Credential | `SLACK_READER_TOKEN` (read scopes) | Reads with `SLACK_READER_TOKEN`, writes with `SLACK_NOTIFIER_TOKEN` (`chat:write`) |
+| Enforced in | Reader is bound to one channel. Poster refuses it. Outbox rows refuse it. No message body may contain its id | Outbox constraint `outbox_only_newsletter_channel` and the poster allow-list |
+
+No other channel is read or written. The two tokens must differ, are never logged and are never reused for the other purpose. `SLACK_BOT_TOKEN` is retired and rejected.
+
+**Primary path (2026-12-24, second update):** the Claude routine reads `#general_mesa_squad` with its own Slack connection and hands the digest to `POST /api/intake/digest`. The app needs no credential for that. See `routine-handoff.md`. The app collector below is a fallback, off unless `SOURCE_COLLECT_ENABLED=1`.
 
 Flow:
 
-1. The routine (currently **paused**, never run) reads `#general_mesa_squad` through the connector and proposes items.
-2. The routine posts one **digest** thread (`MATCHA_NEWSLETTER_DIGEST_V1`) into `#newsletter-pg` as `U0ARV4NN000`.
-3. A later, separately approved phase has the bot read **only** `#newsletter-pg`, find authorised digest roots, fetch the whole thread and pass it to the parser.
-4. Valid items become reviewable proposals in the database; admins decide in the dashboard and in the approval thread. Publishing remains a separate manual action.
+1. **Collect.** The collector reads the source channel, skips bots, system messages and already-known messages, and keeps timestamps and permalinks. Thread replies attach to their root message.
+2. **Categorise.** Rule-based keywords into Mesa in the News, Inside Mesa, Student Spotlight and Mentor Spotlight. Unmatched chatter is skipped, never invented into a story.
+3. **Draft.** The existing pipeline drafts from the collected text only. Anything missing becomes a missing-info request.
+4. **Share.** The first outbox message (`draft_shared`) is a new top-level post in `#newsletter-pg` with the edition and month, four section statuses, a link to the full draft, the missing-info summary and review instructions. When it is sent, its timestamp becomes the digest thread (migration 3h).
+5. **Ask.** Missing-info questions follow as replies in that thread. Authorised replies (Anshika or Nidhi) are read and applied.
+6. **Revise.** Accepting a revision queues one `draft_revised` message per draft version. Earlier versions are kept.
+7. **Approve.** A verified Slack Approve button in `#newsletter-pg`, by Anshika or Nidhi only (the dashboard still works). The database checks the signed click, the user, the message, the latest draft version, consent, photo clearance and every blocker, and records the approval. A reply that says approved, or a reaction, approves nothing. See `slack-approval.md`.
+8. **Publish.** After a valid approval the edition is published once, when publishing is switched on in the app and the database. One `publication_confirmation` is queued. The dashboard publish action still works.
 
-Both channels are enabled content sources, but with **different access methods and responsibilities**. There is no separate approval channel.
+Edited or deleted source messages are detected by re-reading the stored source messages. A failed lookup is counted and never treated as a deletion. A change blocks approval and publication until a full admin reviews it.
 
-**Digest threads are not ordinary raw Slack content.** A digest and its replies are machine output addressed to the parser. They must never be stored or classified as ordinary `slack_messages` content, or the same story would be ingested twice (once as the staff post, once as the digest's copy of it). **Digest provenance must be preserved**: for every item the digest id, ref, root ts, reply ts and the original Slack source (channel, `message_ts`, `thread_ts`, author, permalink) travel with it.
-
-Verification limits: the bot cannot read `#general_mesa_squad`, so it can check a digest's **format** and permalink shape but never that a quoted message exists or is verbatim (`slack_existence_verified` is always `false`). The routine's text is therefore a proposal that admins verify, never proof.
+Ambiguous sends are never retried. An admin reconciles them.
 
 ## 1. Principle
 

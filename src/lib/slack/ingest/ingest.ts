@@ -55,7 +55,8 @@ export type IngestReport = {
   totals: Record<Disposition, number> & { itemsWouldIngest: number };
 };
 
-export type AcceptedDigest = { rootTs: string; posterUserId: string; posterAppId: string | null; result: DigestResult; newItems: ParsedItem[]; duplicateItems: { ref: string; of: string }[] };
+/** channelId is set for app-collected digests (the newsletter channel); routine digests default to it too. */
+export type AcceptedDigest = { channelId?: string; rootTs: string; posterUserId: string; posterAppId: string | null; result: DigestResult; newItems: ParsedItem[]; duplicateItems: { ref: string; of: string }[] };
 
 export type IngestOptions = {
   reader: ReaderLike;

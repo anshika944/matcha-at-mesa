@@ -6,13 +6,13 @@ import { requireAdmin } from "@/lib/admin/auth";
 import { SECTIONS } from "@/lib/newsletter/sections";
 import { flags } from "@/lib/flags";
 import { approvalState, canApprove, PROTECTED_EDITION_SLUGS } from "@/lib/workflow/editorial";
-import { loadBundle, toActor } from "@/lib/workflow/service";
+import { loadBundle, loadSourceChanges, toActor } from "@/lib/workflow/service";
 import { EditionNav } from "@/components/admin/edition-nav";
 import { OverviewCards } from "@/components/admin/overview-cards";
 import { loadOverview } from "@/lib/workflow/revisions";
 import { loadEditionPanel } from "@/lib/workflow/attestations";
 import { BlockerPanel } from "@/components/admin/blocker-panel";
-import { createStoryAction, syncFromSlackAction, editionDecisionAction, publishAction, rollbackAction, updateRequestAction } from "@/app/admin/editions/actions";
+import { createStoryAction, syncFromSlackAction, editionDecisionAction, publishAction, rollbackAction, updateRequestAction, acknowledgeSourceChangeAction, requestApprovalAction } from "@/app/admin/editions/actions";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +44,7 @@ export default async function EditionAdminPage({ params, searchParams }: { param
   const now = new Date();
   const edApprovals = b.approvals.filter((a) => a.edition_id === b.edition.id && a.story_id === null);
   const approver = canApprove(toActor(admin));
+  const sourceChanges = await loadSourceChanges(sb, b.edition.id);
   const openRequests = b.requests.filter((r) => ["pending", "sent", "responded", "expired"].includes(r.request_status));
   const base = `/admin/editions/${slug}`;
 
@@ -154,6 +155,35 @@ export default async function EditionAdminPage({ params, searchParams }: { param
             <Button type="submit" name="decision" value="rejected" size="sm" variant="outlineLight">Reject</Button>
           </div>
         </form>
+      )}
+
+      {flags.notifyQueue() && approver.ok && (
+        <form action={requestApprovalAction} className="mt-3 max-w-xl rounded-2xl bg-white p-4 ring-1 ring-border-mint" data-testid="request-approval">
+          <input type="hidden" name="slug" value={slug} />
+          <p className="text-sm text-muted-teal">Ask for final approval in #newsletter-pg. This only queues the message for this exact draft version. It approves nothing.</p>
+          <Button type="submit" size="sm" variant="outlineLight" className="mt-2">Queue approval request</Button>
+        </form>
+      )}
+
+      {sourceChanges.length > 0 && (
+        <section className="mt-10" data-testid="source-changes">
+          <h2 className="font-display text-2xl text-deep-teal">Source Messages Changed In Slack</h2>
+          <p className="mt-1 text-sm text-muted-teal">These messages were edited or deleted after they were collected. The edition cannot be approved or published until each one has been reviewed.</p>
+          <ul className="mt-3 grid gap-2 text-sm">
+            {sourceChanges.map((c) => (
+              <li key={c.source_id} className="rounded-2xl bg-white p-4 ring-1 ring-border-mint">
+                <p className="text-deep-teal"><b>{c.item_ref}</b> {c.headline}: source message was <b>{c.state}</b>{c.acknowledged ? ` (reviewed by ${c.acknowledged_by ?? "an admin"})` : " (not reviewed)"}</p>
+                {!c.acknowledged && approver.ok && (
+                  <form action={acknowledgeSourceChangeAction} className="mt-2 flex flex-wrap items-end gap-2">
+                    <input type="hidden" name="slug" value={slug} /><input type="hidden" name="sourceId" value={c.source_id} />
+                    <label className="text-xs text-deep-teal">Note (optional)<input name="note" maxLength={200} className={field} /></label>
+                    <Button type="submit" size="sm" variant="outlineLight">Mark as reviewed</Button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <h2 className="mt-10 font-display text-2xl text-deep-teal">Approval history</h2>

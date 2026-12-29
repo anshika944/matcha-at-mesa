@@ -4,7 +4,7 @@
 import "./_env.mjs";
 import { createSlackReader } from "../src/lib/slack/client.ts";
 
-const reader = createSlackReader({ token: process.env.SLACK_BOT_TOKEN ?? "" });
+const reader = createSlackReader({ token: process.env.SLACK_READER_TOKEN ?? "" });
 const FIELDS = ["user", "bot_id", "app_id", "subtype", "bot_profile", "team", "client_msg_id", "blocks", "edited", "thread_ts", "reply_count", "files", "attachments", "type"];
 
 const auth = await reader.authTest();
