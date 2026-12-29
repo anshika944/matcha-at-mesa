@@ -1,0 +1,7 @@
+-- READ-ONLY. Run right after migration 3g. Every row must show ok = true.
+select 'both 3g triggers present' as check, (select count(*) from pg_trigger where not tgisinternal and tgname in ('sources_author_name','approvals_story_hash')) = 2 as ok
+union all select 'rewrite functions exist', (select count(*) from pg_proc where pronamespace='public'::regnamespace and proname in ('refine_work','apply_rewrite','record_rewrite_failure','review_state','review_state_base')) = 5
+union all select 'anon and authenticated CANNOT execute them', not exists (select 1 from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('refine_work','apply_rewrite','record_rewrite_failure','review_state','review_state_base') and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute')))
+union all select 'service_role CAN execute them', (select bool_and(has_function_privilege('service_role', p.oid, 'execute')) from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('refine_work','apply_rewrite','record_rewrite_failure','review_state'))
+union all select 'both switches are still OFF', (select enabled = false and notifications_enabled = false from public.automation_settings where id=1)
+union all select 'December 2026 still present with 10 stories', (select count(*) from public.newsletter_stories s join public.newsletter_editions e on e.id=s.edition_id where e.slug='december-2026') = 10;

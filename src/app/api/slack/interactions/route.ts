@@ -5,7 +5,7 @@ import { verifySlackSignature } from "@/lib/slack/signature";
 
 /** Slack "Interactivity" request URL: button clicks and the reason pop-up. Off (404) until SLACK_REVIEW_ENABLED=1; unsigned requests get 401. */
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;                         // "Needs changes" also rewrites the story, after Slack has been answered
 
 export async function POST(request: Request) {
   if (!flags.slackReview()) return new Response("Not found", { status: 404 });

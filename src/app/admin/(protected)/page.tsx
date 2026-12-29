@@ -66,7 +66,7 @@ export default async function AdminHome() {
       </ul>
       <section aria-label="Protected settings" data-testid="protected-settings" className="mt-10 rounded-3xl bg-white p-5 ring-1 ring-border-mint">
         <h2 className="font-display text-xl text-deep-teal">Protected settings (read only)</h2>
-        <p className="mt-1 text-xs text-muted-teal">Approver accounts, channels and the environment are changed only by the project owner in the database, never from this dashboard.</p>
+        <p className="mt-1 text-xs text-muted-teal">Channels are chosen in Slack, on the Home tab of the Matcha at Mesa app. Approver accounts and the environment are changed only by the project owner in the database.</p>
         <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-4">
           <div><dt className="text-muted-teal">Environment</dt><dd>{typeof settings?.environment === "string" ? settings.environment : "n/a"}</dd></div>
           <div><dt className="text-muted-teal">Automation</dt><dd>{flag(settings?.enabled)}</dd></div>

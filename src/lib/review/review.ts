@@ -1,7 +1,8 @@
 /** The review thread: keeps the Slack cards equal to the database, and turns button clicks into decisions. The database makes every ruling. */
 import { z } from "zod";
+import type { Provider } from "../ai/newsletter-ai.ts";
+import { rewriteStories, type RewriteStore } from "./rewrite.ts";
 import { APPROVER_IDS } from "../slack/approvals/decisions.ts";
-import { DIGEST_CHANNEL_ID } from "../slack/channels.ts";
 import type { Card, ReviewSlack } from "../slack/review-client.ts";
 import { editionCard, editionSignature, reasonModal, rootCard, storyCard, storySignature, type Decision, type ReviewEdition } from "./cards.ts";
 
@@ -28,7 +29,7 @@ export async function syncReview(o: { store: ReviewStore; slack: ReviewSlack; ba
       if (rep.posted) await sleep(1100);                                            // Slack allows about one message per second per channel
       const ts = old ? old.ts : await o.slack.post(card, thread);
       if (old) { await o.slack.update(card, old.ts); rep.updated++; } else rep.posted++;
-      await o.store.recordCard({ kind, target, channel: DIGEST_CHANNEL_ID, ts, signature });
+      await o.store.recordCard({ kind, target, channel: o.slack.channelId, ts, signature });
       return ts;
     };
     const root = await put("root", e.id, String(e.stories.length), rootCard(e));
@@ -45,6 +46,8 @@ const NOTICE: Record<string, string> = {
   blocked: "The edition cannot be approved yet. The last message in this thread lists what is left.",
   already_decided: "That decision is already recorded.",
 };
+const REWRITTEN = "The story was rewritten as you asked. Please check the updated message and decide again.";
+const NOT_REWRITTEN = "Your request is saved, but the story could not be rewritten this time. It will be tried again automatically, or you can edit it in the dashboard.";
 const FAILED = "Something went wrong and your decision may not have been recorded. Please check the message and try again.";
 
 const targetSchema = z.object({ kind: z.enum(["story", "edition"]), target: z.uuid(), version: z.string().min(1).max(100) });
@@ -61,31 +64,38 @@ const submitSchema = z.object({ type: z.literal("view_submission"), user, view: 
  * Handles one VERIFIED Slack payload. The pop-up is opened straight away (Slack allows three seconds); everything else is returned
  * as `work`, to run after Slack has been answered.
  */
-export async function handleInteraction(payload: unknown, o: { store: ReviewStore; slack: ReviewSlack; baseUrl: string | null; sleep?: (ms: number) => Promise<void> }): Promise<{ work?: () => Promise<void> }> {
+/** With `provider`, a "Needs changes" click also rewrites the story straight away (the scheduled run retries what fails). */
+export async function handleInteraction(payload: unknown, o: { store: ReviewStore & RewriteStore; slack: ReviewSlack; provider?: () => Provider; baseUrl: string | null; sleep?: (ms: number) => Promise<void> }): Promise<{ work?: () => Promise<void> }> {
   const c = clickSchema.safeParse(payload), s = submitSchema.safeParse(payload);
   if (!c.success && !s.success) return {};                                           // not one of our buttons: acknowledge and ignore
   const from = c.success ? c.data.user.id : s.data!.user.id;
   const thread = c.success ? c.data.message?.thread_ts : undefined;
-  if (c.success && c.data.channel.id !== DIGEST_CHANNEL_ID) return {};
+  if (c.success && c.data.channel.id !== o.slack.channelId) return {};
   if (!APPROVER_IDS.includes(from)) return { work: () => o.slack.tell(from, NOTICE.unauthorised_user, thread) };
 
   let click: Click;
   if (c.success) {
     const a = c.data.actions[0];
     if (a.action_id !== "approved") { await o.slack.openModal(c.data.trigger_id, reasonModal(a.value, a.action_id)); return {}; }
-    click = { channel: DIGEST_CHANNEL_ID, user: from, click_id: a.action_ts, decision: "approved", ...a.value };
+    click = { channel: o.slack.channelId, user: from, click_id: a.action_ts, decision: "approved", ...a.value };
   } else {
     const v = s.data!.view;
-    click = { channel: DIGEST_CHANNEL_ID, user: from, click_id: v.id, decision: v.callback_id, comment: v.state.values.reason.text.value, ...v.private_metadata };
+    click = { channel: o.slack.channelId, user: from, click_id: v.id, decision: v.callback_id, comment: v.state.values.reason.text.value, ...v.private_metadata };
   }
   return { work: async () => {
+    let applied = false;
     try {
       const r = await o.store.applyClick(click);
+      applied = r.result === "applied";
       if (r.result === "ignored" && r.reason !== "already_recorded") await o.slack.tell(from, NOTICE[r.reason ?? ""] ?? FAILED, thread);
     } catch (e) {
       await o.slack.tell(from, FAILED, thread).catch(() => {});
       throw e;
     }
     await syncReview(o);
+    if (!applied || click.kind !== "story" || click.decision !== "changes_requested" || !o.provider) return;
+    const done = await rewriteStories({ store: o.store, provider: o.provider(), storyId: click.target }).catch(() => ({ rewritten: 0, failed: 1 }));
+    if (done.rewritten) await syncReview(o);
+    if (done.rewritten || done.failed) await o.slack.tell(from, done.rewritten ? REWRITTEN : NOT_REWRITTEN, thread);
   } };
 }

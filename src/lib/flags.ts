@@ -2,6 +2,10 @@
  * Feature flags. Every unfinished or externally-dependent integration is OFF unless explicitly enabled
  * in the server environment. Flags are read at call time so tests can change them.
  *
+ *   NEWSLETTER_AUTOMATION  "1" is the one switch for the whole monthly process: it turns on SLACK_INGEST, DB_INGEST, SLACK_COLLECT, SLACK_REVIEW,
+ *                          FEATURE_APPROVALS and the anthropic provider. A single flag set to "0" (or AI_PROVIDER=mock) still wins.
+ *                          Publishing is never included. Needs migrations 3a to 3g; `npm run setup` checks everything. Default off.
+ *
  *   SLACK_INGEST_ENABLED   "1" lets server code read #newsletter-pg (read-only). Default off.
  *   DB_INGEST_ENABLED      "1" lets ingestion WRITE digest rows to Supabase. Requires migration 3 to be applied. Default off.
  *   AI_PROVIDER            "mock" (default) or "anthropic". "anthropic" also needs ANTHROPIC_API_KEY.
@@ -18,15 +22,16 @@
  */
 type Env = Record<string, string | undefined>;
 const on = (v: string | undefined) => v === "1" || v?.toLowerCase() === "true";
+const auto = (v: string | undefined, env: Env) => on(v || env.NEWSLETTER_AUTOMATION);
 
 export const flags = {
-  slackIngest: (env: Env = process.env) => on(env.SLACK_INGEST_ENABLED),
-  dbIngest: (env: Env = process.env) => on(env.DB_INGEST_ENABLED),
+  slackIngest: (env: Env = process.env) => auto(env.SLACK_INGEST_ENABLED, env),
+  dbIngest: (env: Env = process.env) => auto(env.DB_INGEST_ENABLED, env),
   notifyQueue: (env: Env = process.env) => on(env.NOTIFY_QUEUE_ENABLED),
   clarifyReplies: (env: Env = process.env) => on(env.CLARIFY_REPLIES_ENABLED),
-  slackCollect: (env: Env = process.env) => on(env.SLACK_COLLECT_ENABLED),
-  slackReview: (env: Env = process.env) => on(env.SLACK_REVIEW_ENABLED),
-  approvals: (env: Env = process.env) => on(env.FEATURE_APPROVALS),
+  slackCollect: (env: Env = process.env) => auto(env.SLACK_COLLECT_ENABLED, env),
+  slackReview: (env: Env = process.env) => auto(env.SLACK_REVIEW_ENABLED, env),
+  approvals: (env: Env = process.env) => auto(env.FEATURE_APPROVALS, env),
   publishing: (env: Env = process.env) => on(env.FEATURE_PUBLISHING),
-  aiProvider: (env: Env = process.env): "mock" | "anthropic" => (env.AI_PROVIDER === "anthropic" ? "anthropic" : "mock"),
+  aiProvider: (env: Env = process.env): "mock" | "anthropic" => ((env.AI_PROVIDER || (on(env.NEWSLETTER_AUTOMATION) ? "anthropic" : "mock")) === "anthropic" ? "anthropic" : "mock"),
 };

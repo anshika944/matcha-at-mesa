@@ -48,10 +48,10 @@ const sentOn = (ts: string) => new Date((Number(ts) + 330 * 60) * 1000).toISOStr
 export function toItemInput(item: ParsedItem): ItemInput {
   const sources: SourceInput[] = [];
   item.sources.forEach((s, i) => {
-    if (s.kind === "slack") sources.push({ id: `s${i + 1}`, kind: "slack", text: s.text_verbatim, sent: sentOn(s.message_ts), author: s.author_user_id, files: s.files.map((f) => ({ file_id: f.file_id, name: f.name, mimetype: f.mimetype, size: f.size })) });
+    if (s.kind === "slack") sources.push({ id: `s${i + 1}`, kind: "slack", text: s.text_verbatim, sent: sentOn(s.message_ts), author: s.author_display_name, files: s.files.map((f) => ({ file_id: f.file_id, name: f.name, mimetype: f.mimetype, size: f.size })) });
     else sources.push({ id: `s${i + 1}`, kind: "web_press", text: s.headline_verbatim, url: s.url, publisher: s.publisher, date: s.published_date ?? s.published_date_reported });
   });
-  item.thread_replies.forEach((r, i) => sources.push({ id: `r${i + 1}`, kind: "slack", text: r.text_verbatim, sent: sentOn(r.message_ts), author: r.author_user_id }));
+  item.thread_replies.forEach((r, i) => sources.push({ id: `r${i + 1}`, kind: "slack", text: r.text_verbatim, sent: sentOn(r.message_ts), author: r.author_display_name }));
   return { ref: item.ref, sectionHint: item.sectionKey, routineSummary: item.summary_ai, sources, flags: item.flags, relatedRefs: item.related_refs };
 }
 

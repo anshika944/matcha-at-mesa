@@ -103,7 +103,7 @@ export type ParsedPressSource = {
   headline_verbatim: string;
 };
 export type ParsedSource = ParsedSlackSource | ParsedPressSource;
-export type ParsedThreadReply = { message_ts: string; thread_ts: string | null; author_user_id: string | null; permalink: string; permalink_reported: string; permalink_corrected: boolean; text_verbatim: string };
+export type ParsedThreadReply = { message_ts: string; thread_ts: string | null; author_user_id: string | null; author_display_name?: string | null; permalink: string; permalink_reported: string; permalink_corrected: boolean; text_verbatim: string };
 
 export type ParsedItem = {
   ref: string;

@@ -29,6 +29,8 @@ export const MIGRATIONS = {
   p3d: "proposed/20261221000003d_automation_outbox.sql",
   p3e: "proposed/20261222000003e_clarifications_and_revisions.sql",
   p3f: "proposed/20261228000003f_review_buttons_and_loopholes.sql",
+  p3g: "proposed/20261229000003g_names_and_rewrites.sql",
+  p3h: "proposed/20261229000003h_channel_setup.sql",
 };
 
 /** Fresh database with migrations 1 and 2 (the LIVE state), plus any proposed ones asked for. */

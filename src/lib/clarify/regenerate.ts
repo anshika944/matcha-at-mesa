@@ -34,7 +34,7 @@ export function clarificationSource(answers: readonly { field: string; value: st
   return { id: "c1", kind: "web_press", text, url: get("link"), publisher: get("publisher"), date: get("publication_date") };
 }
 
-const safeCode = (s: string) => s.toLowerCase().replace(/[^a-z0-9_:,.-]+/g, "_").slice(0, 80) || "unknown";
+export const safeCode = (s: string) => s.toLowerCase().replace(/[^a-z0-9_:,.-]+/g, "_").slice(0, 80) || "unknown";
 
 export async function runRegeneration(o: { store: RegenStore; provider: Provider; dryRun: boolean; limit?: number }): Promise<RegenReport> {
   const work = await o.store.listWork(o.limit ?? 5);

@@ -11,7 +11,7 @@ const base = `http://127.0.0.1:${PORT}/api/cron/ingest`;
 async function withServer(extraEnv, fn) {
   const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(PORT), "-H", "127.0.0.1"], {
     env: { ...process.env, NEXT_DIST_DIR: ".next-local-test", NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:1", SUPABASE_SECRET_KEY: "dummy",
-      SLACK_BOT_TOKEN: "", ANTHROPIC_API_KEY: "", AI_PROVIDER: "mock", SLACK_INGEST_ENABLED: "", DB_INGEST_ENABLED: "", FEATURE_APPROVALS: "", SLACK_COLLECT_ENABLED: "", SLACK_REVIEW_ENABLED: "", SLACK_SIGNING_SECRET: "", CRON_SECRET: SECRET, ...extraEnv },
+      SLACK_BOT_TOKEN: "", ANTHROPIC_API_KEY: "", AI_PROVIDER: "mock", NEWSLETTER_AUTOMATION: "", SLACK_INGEST_ENABLED: "", DB_INGEST_ENABLED: "", FEATURE_APPROVALS: "", SLACK_COLLECT_ENABLED: "", SLACK_REVIEW_ENABLED: "", SLACK_SIGNING_SECRET: "", CRON_SECRET: SECRET, ...extraEnv },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = ""; child.stdout.on("data", (d) => (log += d)); child.stderr.on("data", (d) => (log += d));
@@ -43,13 +43,19 @@ await withServer({ SLACK_INGEST_ENABLED: "1" }, async (log) => {
 const SIGNING = "local-signing-secret";
 const click = (body, { secret = SIGNING, at = Math.floor(Date.now() / 1000) } = {}) => fetch(`http://127.0.0.1:${PORT}/api/slack/interactions`, { method: "POST", body, headers: {
   "content-type": "application/x-www-form-urlencoded", "x-slack-request-timestamp": String(at), "x-slack-signature": `v0=${createHmac("sha256", secret).update(`v0:${at}:${body}`).digest("hex")}` } }).then((r) => r.status);
+const event = (body, { secret = SIGNING, at = Math.floor(Date.now() / 1000) } = {}) => fetch(`http://127.0.0.1:${PORT}/api/slack/events`, { method: "POST", body: JSON.stringify(body), headers: {
+  "content-type": "application/json", "x-slack-request-timestamp": String(at), "x-slack-signature": `v0=${createHmac("sha256", secret).update(`v0:${at}:${JSON.stringify(body)}`).digest("hex")}` } }).then(async (r) => ({ s: r.status, t: await r.text() }));
+const verify = { type: "url_verification", challenge: "abc123" };
 const harmless = "payload=" + encodeURIComponent(JSON.stringify({ type: "shortcut" }));
-await withServer({}, async () => { check("Slack buttons switched off -> 404", (await click(harmless)) === 404); });
+await withServer({}, async () => { check("Slack buttons switched off -> 404", (await click(harmless)) === 404); check("Slack Home tab switched off -> 404", (await event(verify)).s === 404); });
 await withServer({ SLACK_REVIEW_ENABLED: "1", DB_INGEST_ENABLED: "1", SLACK_BOT_TOKEN: "xoxb-local-dummy", SUPABASE_SECRET_KEY: "sb_secret_local_dummy", SLACK_SIGNING_SECRET: SIGNING }, async () => {
   check("wrong signature -> 401", (await click(harmless, { secret: "other" })) === 401);
   check("old request (replay) -> 401", (await click(harmless, { at: Math.floor(Date.now() / 1000) - 600 })) === 401);
   check("signed but not JSON -> 400", (await click("payload=%7B")) === 400);
   check("signed, unknown type -> 200 and ignored", (await click(harmless)) === 200);
+  check("Home tab address: wrong signature -> 401, no challenge returned", await event(verify, { secret: "other" }).then((r) => r.s === 401 && !r.t.includes("abc123")));
+  check("Home tab address: Slack's address check is answered", await event(verify).then((r) => r.s === 200 && JSON.parse(r.t).challenge === "abc123"));
+  check("Home tab address: other events -> 200 and ignored", (await event({ type: "event_callback", event: { type: "app_home_opened", tab: "messages", user: "U0B2DH0MZ2A" } })).s === 200);
 });
 const bad = results.filter(([, ok]) => !ok);
 console.log(`\n${results.length - bad.length}/${results.length} cron checks passed (LOCAL build, dummy credentials; not production)`);

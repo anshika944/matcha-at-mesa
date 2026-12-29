@@ -1,13 +1,15 @@
 // Read-only configuration check. Prints only SET / MISSING / ON / OFF — never a value. Makes no network calls.
 //   npm run check:config
 import fs from "node:fs";
+import { flags } from "../src/lib/flags.ts";
 const file = new URL("../.env.local", import.meta.url);
 if (fs.existsSync(file)) for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
   const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
   if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, "");
 }
 const has = (k) => Boolean(process.env[k]);
-const on = (k) => process.env[k] === "1" || process.env[k]?.toLowerCase() === "true";
+const FLAG = { SLACK_INGEST_ENABLED: "slackIngest", DB_INGEST_ENABLED: "dbIngest", SLACK_COLLECT_ENABLED: "slackCollect", SLACK_REVIEW_ENABLED: "slackReview", FEATURE_APPROVALS: "approvals", FEATURE_PUBLISHING: "publishing" };
+const on = (k) => flags[FLAG[k]]();                  // the app's own rules, including the NEWSLETTER_AUTOMATION switch
 const row = (k, v) => console.log(`${k.padEnd(34)} ${v}`);
 let problems = 0;
 const need = (k, why) => { const ok = has(k); if (!ok) problems++; row(k, ok ? "SET" : `MISSING  (${why})`); };
@@ -26,7 +28,7 @@ row("SLACK_TRUSTED_APP_IDS", has("SLACK_TRUSTED_APP_IDS") ? "OVERRIDDEN (default
 
 console.log("\nFeature flags (everything must be OFF until you approve)");
 for (const k of ["SLACK_INGEST_ENABLED", "DB_INGEST_ENABLED", "SLACK_COLLECT_ENABLED", "SLACK_REVIEW_ENABLED", "FEATURE_APPROVALS", "FEATURE_PUBLISHING"]) row(k, on(k) ? "ON" : "OFF");
-const ai = process.env.AI_PROVIDER === "anthropic" ? "anthropic" : "mock";
+const ai = flags.aiProvider();
 row("AI_PROVIDER", ai);
 if (ai === "anthropic") need("ANTHROPIC_API_KEY", "required for AI_PROVIDER=anthropic");
 else row("ANTHROPIC_API_KEY", has("ANTHROPIC_API_KEY") ? "SET (unused while AI_PROVIDER=mock)" : "not set (fine)");

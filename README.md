@@ -28,6 +28,7 @@ Migrations live in `supabase/migrations/` (applied in order via the Supabase SQL
 
 | Script | Purpose |
 |---|---|
+| `npm run setup` | Shows what is left to do before the monthly process can run, and turns it on or off (`--site`, `--go-live`, `--stop`). See `docs/slack-review-and-collection.md`. |
 | `node scripts/import-december.ts` | Imports the December seed as a **draft** (idempotent; never overwrites). |
 | `node scripts/create-admin.mjs --email … --name "…" --role admin\|editor --slack U… [--dry-run]` | Creates an admin (email must be @mesaschool.co) and emails them a set-password link (no password is ever printed). Refuses while public signup is enabled. **Needs owner approval before use on production.** |
 | `node scripts/probe-supabase-readonly.mjs` | Read-only health probe of the real project (no secrets printed). |

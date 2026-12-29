@@ -37,8 +37,15 @@ test("each reader can read exactly one channel", async () => {
   assert.ok(urls.length === 1 && urls[0][0].includes("channel=C04RK5MMX18") && urls[0][1] === "GET");
 });
 
+test("names: only the source reader looks people up; an unknown person is null, a missing permission is an error", async () => {
+  const reply = (body) => createSourceReader({ token: "xoxb-test-token", fetchImpl: async (u) => { assert.match(String(u), /users\.info\?user=U0STAFF0001$/); return { status: 200, headers: { get: () => null }, json: async () => body }; } }).userName("U0STAFF0001");
+  assert.equal(await reply({ ok: true, user: { name: "meera", profile: { real_name: "Meera Iyer", display_name: "mimi" } } }), "Meera Iyer");
+  assert.equal(await reply({ ok: false, error: "user_not_found" }), null);
+  await assert.rejects(reply({ ok: false, error: "missing_scope" }), /missing_scope/);
+});
+
 test("a story whose text may not be posted shows no text and no approval button", () => {
-  const s = { id: "s", section: "news", headline: "Call +91 98765 43210", summary: null, status: "awaiting_review", version: "v", missing: [], warnings: [], decided_by: null, comment: null };
+  const s = { id: "s", section: "news", headline: "Call +91 98765 43210", summary: null, status: "awaiting_review", version: "v", missing: [], warnings: [], decided_by: null, comment: null, authors: [], rewrite: null };
   const c = storyCard(s, { id: "e", title: "January", slug: "january-2027", status: "draft_generated", version: "1", digest_id: "d", approved_by: null, blockers: [], stories: [s], cards: [] }, null);
   assert.doesNotMatch(JSON.stringify(c), /98765/);
   assert.ok(!c.blocks.some((b) => b.type === "actions"));

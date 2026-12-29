@@ -1,9 +1,9 @@
 /**
  * Slack writes for the review thread: post or update a card, tell one person something, open the reason pop-up.
- * Only #newsletter-pg can be addressed, and every text passes scanOutbound() before it leaves. Used only when SLACK_REVIEW_ENABLED=1.
+ * Only the one approval channel it was made for can be addressed, and every text passes scanOutbound() before it leaves. Used only when SLACK_REVIEW_ENABLED=1.
  * A POST is never retried here: cards are redrawn from the database on the next run, so a lost call repairs itself.
  */
-import { assertDigestChannel, DIGEST_CHANNEL_ID } from "./channels.ts";
+import { DIGEST_CHANNEL_ID } from "./channels.ts";
 import { SlackApiError } from "./client.ts";
 import { scanOutbound } from "../notify/outbound-scan.ts";
 import type { PostFetch } from "./poster.ts";
@@ -19,10 +19,11 @@ function texts(v: unknown): string[] {
 }
 export const cardProblems = (c: Card) => scanOutbound([c.text, ...texts(c.blocks)].join("\n"));
 
-export function createReviewSlack(o: { token: string; fetchImpl?: PostFetch }) {
+export function createReviewSlack(o: { token: string; channel?: string; fetchImpl?: PostFetch }) {
+  const home = o.channel ?? DIGEST_CHANNEL_ID;
   if (!/^xoxb-/.test(o.token ?? "")) throw new Error("A Slack bot token (xoxb-…) is required.");
   const f = (o.fetchImpl ?? ((u, i) => fetch(u, i))) as PostFetch;
-  async function call(method: "chat.postMessage" | "chat.update" | "chat.postEphemeral" | "views.open", body: Record<string, unknown>) {
+  async function call(method: "chat.postMessage" | "chat.update" | "chat.postEphemeral" | "views.open" | "views.publish", body: Record<string, unknown>) {
     let res, json: { ok?: boolean; error?: string; ts?: string };
     try {
       res = await f(`https://slack.com/api/${method}`, { method: "POST", headers: { Authorization: `Bearer ${o.token}`, "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(body) });
@@ -32,24 +33,27 @@ export function createReviewSlack(o: { token: string; fetchImpl?: PostFetch }) {
     return json;
   }
   const checked = (channel: string, c: Card) => {
-    assertDigestChannel(channel);
+    if (!home || channel !== home) throw new Error("Refusing: only the approval channel may be addressed.");
     const p = cardProblems(c);
     if (p.length) throw new Error(`Refusing to post: ${p.join(",")}`);
     return { channel, text: c.text, blocks: c.blocks, unfurl_links: false, unfurl_media: false };
   };
   return {
-    async post(c: Card, threadTs?: string, channel = DIGEST_CHANNEL_ID): Promise<string> {
+    channelId: home,
+    async post(c: Card, threadTs?: string, channel = home): Promise<string> {
       const r = await call("chat.postMessage", { ...checked(channel, c), ...(threadTs ? { thread_ts: threadTs } : {}) });
       if (typeof r.ts !== "string") throw new SlackApiError("invalid_response", "chat.postMessage");
       return r.ts;
     },
-    async update(c: Card, ts: string, channel = DIGEST_CHANNEL_ID): Promise<void> { await call("chat.update", { ...checked(channel, c), ts }); },
+    async update(c: Card, ts: string, channel = home): Promise<void> { await call("chat.update", { ...checked(channel, c), ts }); },
     /** Visible only to `user`. */
-    async tell(user: string, text: string, threadTs?: string, channel = DIGEST_CHANNEL_ID): Promise<void> {
+    async tell(user: string, text: string, threadTs?: string, channel = home): Promise<void> {
       await call("chat.postEphemeral", { ...checked(channel, { text, blocks: [] }), blocks: undefined, user, ...(threadTs ? { thread_ts: threadTs } : {}) });
     },
     /** The trigger id expires three seconds after the click. */
     async openModal(triggerId: string, view: Record<string, unknown>): Promise<void> { await call("views.open", { trigger_id: triggerId, view }); },
+    /** Draws the app's Home tab for one person. Only setup-home.ts builds these views, and they hold no newsletter text. */
+    async publishHome(user: string, view: Record<string, unknown>): Promise<void> { await call("views.publish", { user_id: user, view }); },
   };
 }
 export type ReviewSlack = ReturnType<typeof createReviewSlack>;

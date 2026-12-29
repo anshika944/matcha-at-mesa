@@ -7,6 +7,7 @@ import { pgliteStore, pgliteSupabase } from "../../db-testing/pglite-supabase.mj
 import { fakeSlackPost } from "../../notify/__tests__/fake-slack.mjs";
 import { createMockProvider } from "../../ai/newsletter-ai.ts";
 import { handleInteraction } from "../../review/review.ts";
+import { handleSetup, showHome } from "../../review/setup-home.ts";
 import { createReviewSlack } from "../../slack/review-client.ts";
 import * as svc from "../../workflow/service.ts";
 import { runAutomationWith } from "../automation.ts";
@@ -22,8 +23,10 @@ const MESSAGES = [
   { ts: PRIVATE, user: "U0STAFF0003", text: "Reminder that Asha is on medical leave after surgery, salary will be adjusted." },
   { ts: BOT, bot_id: "B0SOMEBOT", text: "Automated standup reminder for everybody in the channel." },
 ];
-const sourceReader = (messages = MESSAGES) => ({
-  reads: 0,
+const NAMES = { U0STAFF0001: "Meera Iyer", U0STAFF0002: "Kabir \"KB\" <Sen>" };
+const sourceReader = (messages = MESSAGES, channelId = SOURCE) => ({
+  channelId, reads: 0, asked: [],
+  async userName(id) { this.asked.push(id); return NAMES[id] ?? null; },
   async history() { this.reads++; return { items: messages, complete: true }; },
   async replies(root) { return { items: [{ ts: root, user: "U0STAFF0001", text: "root" }, { ts: `${Number(root.split(".")[0]) + 60}.000200`, thread_ts: root, user: "U0STAFF0002", text: "The violin meadow team ran it." }], complete: true }; },
 });
@@ -33,21 +36,22 @@ function fakeClaude() {
   const p = { name: "fake", prompts: [], selections: 0, failFor: null,
     async complete(r) {
       p.prompts.push(r.user);
+      if (r.input?.rewrite && p.rewrite) return p.rewrite(r.input);
       if (r.input) { if (p.failFor && r.user.includes(p.failFor)) throw new Error("overloaded"); return mock.complete(r); }
       p.selections++;
-      return JSON.stringify({ items: [{ section: "news", message_ids: [NEWS, "9999999999.000000"], summary: "Press" }, { section: "students", message_ids: [STUDENT], summary: "Prize" }, { section: "inside", message_ids: [NEWS], summary: "repeat" }] });
+      return JSON.stringify({ items: [{ section: "news", message_ids: [`${SOURCE}:${NEWS}`, "9999999999.000000"], summary: "Press" }, { section: "students", message_ids: [`${SOURCE}:${STUDENT}`], summary: "Prize" }, { section: "inside", message_ids: [`${SOURCE}:${NEWS}`], summary: "repeat" }] });
     } };
   return p;
 }
 async function setup({ switches = true } = {}) {
-  const db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e", "p3f"]);
+  const db = await freshDb(["m1", "m2", "p3a", "p3b", "p3d", "p3e", "p3f", "p3g", "p3h"]);
   const people = { nidhi: await addAdmin(db, { role: "admin", slack: NIDHI, name: "Nidhi" }), anshika: await addAdmin(db, { role: "admin", slack: ANSHIKA, name: "Anshika" }) };
   await db.query("update public.automation_settings set enabled = $1, notifications_enabled = $1, collect_day = 20 where id = 1", [switches]);
   const store = pgliteStore(db, { pending: true });
   const post = fakeSlackPost();
   const slack = createReviewSlack({ token: "xoxb-test-token", fetchImpl: post.fetchImpl });
   const ai = fakeClaude(), source = sourceReader();
-  const o = { dryRun: false, store, provider: () => ai, source, slack, baseUrl: "https://news.example.test", now: NOW, sleep: async () => {} };
+  const o = { dryRun: false, store, provider: () => ai, sources: [source], slack, baseUrl: "https://news.example.test", now: NOW, sleep: async () => {} };
   const run = (over = {}) => runAutomationWith({ ...o, ...over });
   const nidhi = { sb: pgliteSupabase(db, { role: "authenticated", userId: people.nidhi.userId }), admin: { id: people.nidhi.adminId, name: "Nidhi", email: "n@example.test", role: "admin", slack_user_id: NIDHI } };
   const one = async (sql, p = []) => (await db.query(sql, p)).rows[0];
@@ -55,16 +59,19 @@ async function setup({ switches = true } = {}) {
   const cards = () => { const m = new Map(); let n = 0; for (const c of post.calls) { if (c.url.endsWith("chat.postMessage")) m.set(`${1800000000 + ++n}.000100`, c.body); else { n++; if (c.url.endsWith("chat.update")) m.set(c.body.ts, c.body); } } return [...m.values()]; };
   const buttons = () => cards().flatMap((c) => (c.blocks ?? []).filter((b) => b.type === "actions").flatMap((b) => b.elements)).map((b) => ({ ...b, parsed: JSON.parse(b.value) }));
   let clicks = 0;
-  const click = async (button, user = NIDHI, reason) => {
-    let r = await handleInteraction({ type: "block_actions", trigger_id: "T1", user: { id: user }, channel: { id: CH }, message: { thread_ts: "1800000001.000100" }, actions: [{ action_id: button.action_id, value: button.value, action_ts: `17000000${10 + ++clicks}.000001` }] }, { store, slack, baseUrl: o.baseUrl, sleep: o.sleep });
+  const click = async (button, user = NIDHI, reason, provider) => {
+    let r = await handleInteraction({ type: "block_actions", trigger_id: "T1", user: { id: user }, channel: { id: CH }, message: { thread_ts: "1800000001.000100" }, actions: [{ action_id: button.action_id, value: button.value, action_ts: `17000000${10 + ++clicks}.000001` }] }, { store, slack, provider, baseUrl: o.baseUrl, sleep: o.sleep });
     if (reason !== undefined) {
       const view = post.calls.at(-1).body.view;
-      r = await handleInteraction({ type: "view_submission", user: { id: user }, view: { id: `V${++clicks}`, callback_id: view.callback_id, private_metadata: view.private_metadata, state: { values: { reason: { text: { value: reason } } } } } }, { store, slack, baseUrl: o.baseUrl, sleep: o.sleep });
+      r = await handleInteraction({ type: "view_submission", user: { id: user }, view: { id: `V${++clicks}`, callback_id: view.callback_id, private_metadata: view.private_metadata, state: { values: { reason: { text: { value: reason } } } } } }, { store, slack, provider, baseUrl: o.baseUrl, sleep: o.sleep });
     }
     await r.work?.();
     return r;
   };
-  return { db, store, post, ai, source, run, nidhi, one, cards, buttons, click };
+  const setupDeps = { store, baseUrl: o.baseUrl, sleep: o.sleep, slackFor: (channel) => createReviewSlack({ token: "xoxb-test-token", channel, fetchImpl: post.fetchImpl }), access: async (c) => (c === "C0NOTJOINED" ? "not_in_channel" : null) };
+  const home = () => post.calls.filter((c) => c.url.endsWith("views.publish")).at(-1).body;
+  const save = async (values, user = NIDHI, action_id = "setup_save") => { await handleSetup({ type: "block_actions", user: { id: user }, view: { type: "home", state: { values } }, actions: [{ action_id }] }, setupDeps).work(); return JSON.stringify(home()); };
+  return { db, store, post, setupDeps, home, save, ai, source, run, nidhi, one, cards, buttons, click };
 }
 const approveOf = (w, kind, i = 0) => w.buttons().filter((b) => b.action_id === "review_approved" && b.parsed.kind === kind)[i];
 
@@ -210,4 +217,167 @@ test("LOOPHOLE 4: a student story needs recorded consent in the dashboard too, a
   assert.equal((await svc.decideEdition(w.nidhi.sb, w.nidhi.admin, "january-2027", "approved", "")).ok, true);
   assert.equal((await svc.setConsent(w.nidhi.sb, w.nidhi.admin, student.id, false, "")).ok, true);
   assert.notEqual((await w.one("select status s from public.newsletter_editions where slug='january-2027'")).s, "approved");
+});
+
+const answer = (over = {}) => JSON.stringify({ relevant: true, relevance_reason: "ok", section: "students", headline: "Asha Rao wins the regional compass prize", summary: "Asha Rao, a Mesa student, won the regional compass prize.", body: null,
+  claims: [{ text: "won", source_id: "s1", quote: "won the regional compass prize" }, { text: "name", source_id: "request", quote: "Asha Rao" }], attribution: [{ source_id: "s1", label: "Slack" }], missing_info: [], confidence: 0.9, ...over });
+const studentId = async (w) => (await w.one("select s.id from public.newsletter_stories s join public.newsletter_sections k on k.id=s.section_id where k.section_key='students'")).id;
+const buttonFor = (w, id, decision) => w.buttons().find((b) => b.action_id === `review_${decision}` && b.parsed.target === id);
+const cardFor = (w, id) => JSON.stringify(w.cards().find((c) => JSON.stringify(c.blocks ?? []).includes(`/stories/${id}|`)));
+
+test("NAMES: posters, repliers and mentions are stored by name, reach the model and show on the card; other people are never looked up", async () => {
+  const w = await setup();
+  const messages = MESSAGES.map((m) => (m.ts === STUDENT ? { ...m, text: `${m.text} Congratulations <@U0STAFF0001>, <@U0STAFF0001|meera> and <@U0GONE00001>!` } : m));
+  const source = sourceReader(messages);
+  assert.equal((await w.run({ sources: [source] })).ok, true);
+  const rows = (await w.db.query("select message_ts, author_user_id, author_display_name n, text_verbatim t from public.digest_item_sources")).rows;
+  const by = Object.fromEntries(rows.map((r) => [r.message_ts, r]));
+  assert.deepEqual([by[NEWS].n, by[STUDENT].n, by[STUDENT].author_user_id], ["Meera Iyer", "Kabir KB Sen", "U0STAFF0002"]);
+  assert.match(by[STUDENT].t, /Congratulations @Meera Iyer, @Meera Iyer and @unknown!/);
+  assert.equal((await w.one("select source_author a from public.content_sources where source_message_id=$1", [STUDENT])).a, "Kabir KB Sen", "the dashboard shows the name");
+  assert.ok(w.ai.prompts.some((p) => p.includes('posted_by="Meera Iyer"')) && w.ai.prompts.some((p) => /id="r1"[^>]*posted_by="Kabir KB Sen"/.test(p)));
+  assert.doesNotMatch(w.ai.prompts[0], /Meera|Kabir/, "names are not part of the selection step");
+  assert.match(cardFor(w, await studentId(w)), /Posted by Kabir KB Sen/);
+  assert.deepEqual([...source.asked].sort(), ["U0GONE00001", "U0STAFF0001", "U0STAFF0002"], "once each, and not the withheld private message's author");
+});
+
+test("NAMES: without the users:read permission the run stops before the paid selection and stores nothing", async () => {
+  const w = await setup();
+  const r = await w.run({ sources: [{ ...sourceReader(), userName: async () => { throw new Error("missing_scope"); } }] });
+  assert.deepEqual([r.failures.includes("collect"), w.ai.selections, (await w.one("select count(*)::int c from public.slack_digests")).c], [true, 0, 0]);
+});
+
+test("REWRITE: Needs changes rewrites the story at once, keeps the old text, and the new text needs its own approval", async () => {
+  const w = await setup();
+  await w.run();
+  const id = await studentId(w), old = await w.one("select headline h from public.newsletter_stories where id=$1", [id]);
+  const oldApprove = buttonFor(w, id, "approved");
+  w.ai.rewrite = () => answer();
+  await w.click(buttonFor(w, id, "changes_requested"), ANSHIKA, "Name the student: Asha Rao", () => w.ai);
+  assert.match(w.ai.prompts.at(-1), /<reviewer_request id="request"[^>]*>\nName the student: Asha Rao\n<\/reviewer_request>/);
+  const now = await w.one("select headline h, editorial_status s from public.newsletter_stories where id=$1", [id]);
+  assert.deepEqual([now.h, now.s], ["Asha Rao wins the regional compass prize", "awaiting_review"]);
+  const v = await w.one("select status, applied_before->>'headline' b, decided_by from public.story_revisions where story_id=$1", [id]);
+  assert.deepEqual([v.status, v.b], ["accepted", old.h]);
+  assert.match(cardFor(w, id), /Asha Rao wins.*Rewritten after this request: Name the student/s);
+  assert.match(w.post.calls.at(-1).body.text, /rewritten as you asked/);
+
+  await w.click(oldApprove);
+  assert.equal((await w.one("select editorial_status s from public.newsletter_stories where id=$1", [id])).s, "awaiting_review", "the button of the old text does nothing");
+  await w.click(buttonFor(w, id, "approved"));
+  assert.equal((await w.one("select editorial_status s from public.newsletter_stories where id=$1", [id])).s, "approved");
+  assert.doesNotMatch(cardFor(w, id), /Rewritten after/);
+  w.ai.prompts.length = 0;
+  await w.run();
+  assert.equal(w.ai.prompts.length, 0, "a finished request is never paid for again");
+});
+
+test("REWRITE: invented facts are refused, the scheduled run retries, and it gives up visibly after three tries", async () => {
+  const w = await setup();
+  await w.run();
+  const id = await studentId(w), text = () => w.one("select headline h, editorial_status s from public.newsletter_stories where id=$1", [id]);
+  const before = (await text()).h;
+  w.ai.rewrite = () => answer({ summary: "Asha Rao won 5000 dollars in the regional compass prize." });
+  await w.click(buttonFor(w, id, "changes_requested"), ANSHIKA, "Name the student: Asha Rao", () => w.ai);
+  assert.deepEqual(await text(), { h: before, s: "changes_requested" });
+  assert.match(w.post.calls.at(-1).body.text, /could not be rewritten this time/);
+  assert.deepEqual([(await w.run()).failures, (await w.run()).failures], [["rewrites_waiting_for_retry"], ["rewrites_waiting_for_retry"]]);
+  w.ai.prompts.length = 0;
+  assert.equal((await w.run()).ok, true);
+  assert.equal(w.ai.prompts.length, 0);
+  assert.match(cardFor(w, id), /could not be rewritten automatically/);
+});
+
+test("REWRITE: a hand edit made after the request, or while the model is working, is never overwritten; private requests never reach the model", async () => {
+  const w = await setup();
+  await w.run();
+  const id = await studentId(w), edit = (h) => w.db.query("update public.newsletter_stories set headline=$2 where id=$1", [id, h]);
+  const headline = async () => (await w.one("select headline h from public.newsletter_stories where id=$1", [id])).h;
+  await w.click(buttonFor(w, id, "changes_requested"), ANSHIKA, "Name the student: Asha Rao");
+  w.ai.rewrite = async () => { await edit("Edited during the call"); return answer(); };
+  await w.run();
+  assert.equal(await headline(), "Edited during the call");
+  w.ai.prompts.length = 0;
+  await w.run();
+  assert.deepEqual([await headline(), w.ai.prompts.length], ["Edited during the call", 0]);
+
+  const x = await setup();
+  await x.run();
+  x.ai.prompts.length = 0;
+  await x.click(buttonFor(x, await studentId(x), "changes_requested"), ANSHIKA, "Mention that she was in hospital for surgery", () => x.ai);
+  assert.equal(x.ai.prompts.length, 0);
+  assert.equal((await x.one("select failure_code c from public.story_revisions")).c, "excluded_privacy:health");
+});
+
+test("REWRITE: a request made in the dashboard is carried out by the next scheduled run", async () => {
+  const w = await setup();
+  await w.run();
+  const id = await studentId(w);
+  assert.equal((await svc.decideStory(w.nidhi.sb, w.nidhi.admin, id, "changes_requested", "Name the student: Asha Rao")).ok, true);
+  w.ai.rewrite = () => answer();
+  assert.equal((await w.run()).rewrites.rewritten, 1);
+  assert.match(cardFor(w, id), /Asha Rao wins/);
+});
+
+const pick = (sources, review) => ({ ...(sources ? { sources: { pick: { selected_conversations: sources } } } : {}), ...(review ? { review: { pick: { selected_conversation: review } } } : {}) });
+const FORGE = "C0FORGE0001", REVIEW2 = "C0REVIEW002";
+
+test("CHANNELS: stories come from every chosen channel, equal timestamps never mix, and one unreadable channel stops the run", async () => {
+  const w = await setup();
+  const forge = sourceReader([{ ts: NEWS, user: "U0STAFF0001", text: "Violet comet: the forge founders opened their own bakery downtown.", reply_count: 1 }], FORGE);
+  const asked = [], replies = forge.replies;
+  forge.replies = async (t) => { asked.push(t); return replies.call(forge, t); };
+  const complete = w.ai.complete;
+  w.ai.complete = async (r) => (r.input ? complete(r) : JSON.stringify({ items: [{ section: "inside", message_ids: [`${FORGE}:${NEWS}`], summary: "Bakery" }, { section: "news", message_ids: [`${SOURCE}:${NEWS}`], summary: "Press" }] }));
+  const broken = { ...forge, history: async () => { throw new Error("not_in_channel"); } };
+  assert.deepEqual([(await w.run({ sources: [w.source, broken] })).failures, (await w.one("select count(*)::int c from public.slack_digests")).c], [["collect"], 0]);
+  assert.equal((await w.run({ sources: [w.source, forge] })).collect.items, 2);
+  const rows = (await w.db.query("select slack_channel_id c, text_verbatim t, permalink p from public.digest_item_sources order by 1")).rows;
+  assert.deepEqual(rows.map((r) => [r.c, /bakery/.test(r.t), r.p.includes(`/${r.c}/`)]), [[SOURCE, false, true], [FORGE, true, true]].sort());
+  assert.deepEqual(asked, [NEWS], "each thread is read in its own channel");
+});
+
+test("CHANNELS: the Home tab shows the settings and what is missing; only approvers can change them; bad choices are refused in plain words", async () => {
+  const w = await setup();
+  await showHome(w.setupDeps, "U0OUTSIDER1");
+  assert.doesNotMatch(JSON.stringify(w.home()), /C04RK5MMX18|setup_save/);
+  await showHome(w.setupDeps, NIDHI);
+  assert.match(JSON.stringify(w.home()), /"initial_conversations":\["C04RK5MMX18"\].*"initial_conversation":"C0CN3CL9Y1Z"/);
+
+  const settings = () => w.one("select source_channel_ids s, newsletter_channel_id r from public.automation_settings");
+  const before = await settings();
+  await w.save(pick([FORGE], REVIEW2), "U0OUTSIDER1");
+  assert.equal((await w.store.saveChannels({ user: "U0OUTSIDER1", sources: [FORGE], review: REVIEW2 })).reason, "unauthorised_user", "the database refuses it as well");
+  for (const [values, re] of [[pick([], null), /at least one channel/], [pick([FORGE, CH], CH), /cannot also be/], [pick(["D0DIRECT01"]), /not a channel/], [pick(Array.from({ length: 11 }, (_, i) => `C0MANY000${10 + i}`)), /at most 10/]]) assert.match(await w.save(values), re);
+  assert.deepEqual(await settings(), before);
+
+  assert.match(await w.save(pick([SOURCE, "C0NOTJOINED", SOURCE])), /Saved.*C0NOTJOINED>: the bot is not in this channel yet/s);
+  assert.deepEqual(await settings(), { s: [SOURCE, "C0NOTJOINED"].sort(), r: CH }, "an untouched field keeps its value, repeats count once");
+  assert.equal((await w.one("select metadata->>'by' u from public.automation_logs where workflow_type='channel_settings'")).u, NIDHI);
+  await assert.rejects(w.db.query("update public.automation_settings set newsletter_channel_id = $1", [SOURCE]), /settings_never_post_in_a_source/);
+  assert.match((await w.nidhi.sb.from("automation_settings").update({ source_channel_ids: [FORGE] }).eq("id", 1)).error.message, /only be changed by/, "not from a dashboard session");
+  assert.equal(w.post.calls.filter((c) => c.url.includes("chat.")).length, 0, "saving channels posts nothing by itself");
+});
+
+for (const when of ["before the collection", "during a review"]) test(`CHANNELS: approval channel changed ${when}: the whole review works there, earlier decisions are kept`, async () => {
+  const w = await setup();
+  if (when === "during a review") { await w.run(); await w.click(approveOf(w, "story", 0)); }
+  const start = w.post.calls.length;
+  await w.save(pick(null, REVIEW2));
+  const slack = w.setupDeps.slackFor(REVIEW2);
+  if (when === "before the collection") await w.run({ slack });
+  const posts = w.post.calls.slice(start).filter((c) => c.url.includes("chat."));
+  assert.ok(posts.length >= 4 && posts.every((c) => c.body.channel === REVIEW2));
+  const fresh = () => { const m = new Map(); w.post.calls.forEach((c, i) => { if (i < start) return; if (c.url.endsWith("chat.postMessage")) m.set(`${1800000000 + i + 1}.000100`, c.body); else if (c.url.endsWith("chat.update")) m.set(c.body.ts, c.body); });
+    return [...m.values()].flatMap((c) => c.blocks.filter((b) => b.type === "actions").flatMap((b) => b.elements)).filter((b) => b.action_id === "review_approved").map((b) => ({ ...b, parsed: JSON.parse(b.value) })); };
+  let n = 0;
+  const press = async (b, channel = REVIEW2) => { const r = await handleInteraction({ type: "block_actions", trigger_id: "T", user: { id: NIDHI }, channel: { id: channel }, actions: [{ action_id: b.action_id, value: b.value, action_ts: `17000009${10 + ++n}.000001` }] }, { store: w.store, slack, baseUrl: null, sleep: async () => {} }); await r.work?.(); };
+  const open = fresh().filter((b) => b.parsed.kind === "story");
+  assert.equal(open.length, when === "during a review" ? 1 : 2);
+  await press(open[0], CH);
+  assert.equal(fresh().filter((b) => b.parsed.kind === "story").length, open.length, "buttons left in the old channel do nothing");
+  for (const b of open) await press(b);
+  await press(fresh().find((b) => b.parsed.kind === "edition"));
+  assert.equal((await w.one("select status s from public.newsletter_editions where slug='january-2027'")).s, "approved");
+  await assert.rejects(w.store.recordCard({ kind: "root", target: "7f3b1c52-6f0e-4b43-9d0f-0a4f8f6f2c11", channel: CH, ts: "1800000001.000100", signature: "x" }), /not the approval channel/);
 });

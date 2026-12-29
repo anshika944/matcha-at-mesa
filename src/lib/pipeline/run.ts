@@ -1,8 +1,10 @@
 import "server-only";
 import { flags } from "../flags.ts";
-import { createSlackReader, createSourceReader } from "../slack/client.ts";
+import { DEFAULT_CHANNELS } from "../slack/channels.ts";
+import { createSlackReader, createSourceReader, SlackApiError } from "../slack/client.ts";
 import { createReviewSlack } from "../slack/review-client.ts";
 import { handleInteraction } from "../review/review.ts";
+import { handleSetup, showHome } from "../review/setup-home.ts";
 import { runAutomationWith, type RunSummary } from "./automation.ts";
 import { createSupabaseServiceClient } from "../supabase/admin.ts";
 import { providerFromEnv } from "../ai/newsletter-ai.ts";
@@ -53,11 +55,13 @@ export async function runAutomation(): Promise<RunSummary> {
   const token = botToken();                                      // a missing setting stops the run before anything starts
   const write = flags.dbIngest(), review = write && flags.slackReview(), started = new Date();
   const sb = write ? createSupabaseServiceClient() : null;
+  const store = sb && createSupabaseStore(sb);
+  const channels = store && (flags.slackCollect() || review) ? await store.channels() : DEFAULT_CHANNELS;
   const out = await runAutomationWith({
-    dryRun: !write, store: sb && createSupabaseStore(sb), provider: providerFromEnv,
-    ...(flags.slackCollect() ? { source: createSourceReader({ token }) } : { digests: runIngestion }),
+    dryRun: !write, store, provider: providerFromEnv,
+    ...(flags.slackCollect() ? { sources: channels.sources.map((channelId) => createSourceReader({ token, channelId })) } : { digests: runIngestion }),
     decisions: write && flags.approvals() && !review ? runDecisionSync : undefined,          // with buttons on, only a click decides
-    slack: review ? createReviewSlack({ token }) : undefined, baseUrl: process.env.NEXT_PUBLIC_SITE_URL ?? null,
+    slack: review ? createReviewSlack({ token, channel: channels.review }) : undefined, baseUrl: process.env.NEXT_PUBLIC_SITE_URL ?? null,
   });
   if (sb) {
     const log = await sb.from("automation_logs").insert({
@@ -69,8 +73,27 @@ export async function runAutomation(): Promise<RunSummary> {
   return out;
 }
 
-/** A Slack payload whose signature was already verified by the route. */
-export async function handleReviewPayload(payload: unknown) {
+function reviewDeps() {
   if (!flags.slackReview() || !flags.dbIngest()) throw new Error("Slack review is disabled.");
-  return handleInteraction(payload, { store: createSupabaseStore(createSupabaseServiceClient()), slack: createReviewSlack({ token: botToken() }), baseUrl: process.env.NEXT_PUBLIC_SITE_URL ?? null });
+  const token = botToken();
+  return {
+    store: createSupabaseStore(createSupabaseServiceClient()), baseUrl: process.env.NEXT_PUBLIC_SITE_URL ?? null,
+    slackFor: (channel: string) => createReviewSlack({ token, channel }),
+    access: async (channelId: string) => {
+      try { await createSourceReader({ token, channelId, pageSize: 1, maxPages: 1, maxRetries: 1 }).history(); return null; }
+      catch (e) { return e instanceof SlackApiError ? e.code : "error"; }
+    },
+  };
 }
+
+/** A Slack payload whose signature was already verified by the route: a click on the Home tab, or on a review message. */
+export async function handleReviewPayload(payload: unknown) {
+  if (!["block_actions", "view_submission"].includes((payload as { type?: string } | null)?.type ?? "")) return {};   // nothing of ours: no database call
+  const o = reviewDeps(), setup = handleSetup(payload, o);
+  if (setup) return setup;
+  const { review } = await o.store.channels();
+  return handleInteraction(payload, { store: o.store, slack: o.slackFor(review), provider: providerFromEnv, baseUrl: o.baseUrl });
+}
+
+/** Somebody opened the app's Home tab (signature already verified by the route). */
+export const openSetupHome = (user: string) => showHome(reviewDeps(), user);

@@ -78,6 +78,11 @@ export function pgliteStore(db, { pending = false } = {}) {
     async reviewState() { return ok(await sb.rpc("review_state"), "review_state"); },
     async recordCard(c) { ok(await sb.rpc("record_card", { p: c }), "record_card"); },
     async applyClick(c) { return ok(await sb.rpc("apply_review_click", { p: c }), "apply_review_click"); },
+    async channels() { return ok(await sb.rpc("channel_settings"), "channel_settings"); },                                          // these two need migration 3h
+    async saveChannels(p) { return ok(await sb.rpc("save_channels", { p }), "save_channels"); },
+    async rewriteWork(storyId) { return ok(await sb.rpc("refine_work", { p_story: storyId ?? null }), "refine_work"); },                // these three need migration 3g
+    async applyRewrite(p) { return ok(await sb.rpc("apply_rewrite", { p }), "apply_rewrite"); },
+    async rewriteFailed(approvalId, code) { ok(await sb.rpc("record_rewrite_failure", { p_approval: approvalId, p_code: code }), "record_rewrite_failure"); },
     async ensureRequests(digestId) { return ok(await sb.rpc("ensure_requests", { p_digest_id: digestId }), "ensure_requests"); },
     async enqueueOutbox(p) { return ok(await sb.rpc("enqueue_outbox", { p }), "enqueue_outbox"); },
     async openDigests() { return q("select d.digest_id, d.root_ts from public.slack_digests d join public.newsletter_editions e on e.id=d.edition_id where d.ingest_status='drafted' and e.status in ('draft','draft_generated','content_ready','awaiting_admin_approval','changes_requested','approved')"); },

@@ -4,7 +4,9 @@ import { NOTIFY_MENTION_IDS } from "../slack/channels.ts";
 import { cardProblems, type Block, type Card } from "../slack/review-client.ts";
 
 export type Decision = "approved" | "rejected" | "changes_requested";
-export type ReviewStory = { id: string; section: string; headline: string; summary: string | null; status: string; version: string; missing: string[]; warnings: string[]; decided_by: string | null; comment: string | null };
+export type ReviewStory = { id: string; section: string; headline: string; summary: string | null; status: string; version: string; missing: string[]; warnings: string[]; decided_by: string | null; comment: string | null;
+  /** Who posted the messages behind the story. */ authors: string[];
+  /** After "Needs changes": the text was rewritten, or automatic rewriting has given up. */ rewrite: "done" | "stopped" | null };
 export type ReviewEdition = {
   id: string; title: string; slug: string; status: string; version: string; digest_id: string; approved_by: string | null; blockers: string[];
   stories: ReviewStory[]; cards: { kind: "root" | "story" | "edition"; target: string; ts: string; signature: string }[];
@@ -31,7 +33,7 @@ export function rootCard(e: ReviewEdition): Card {
 }
 
 const LABEL: Record<string, string> = { approved: ":white_check_mark: *Approved*", rejected: ":x: *Rejected*", changes_requested: ":pencil2: *Changes requested*" };
-export const storySignature = (s: ReviewStory, e: ReviewEdition) => `${s.version}:${s.status}:${e.status === "approved" ? "closed" : "open"}:${e.stories.indexOf(s) + 1}/${e.stories.length}`;
+export const storySignature = (s: ReviewStory, e: ReviewEdition) => `${s.version}:${s.status}:${s.rewrite ?? ""}:${e.status === "approved" ? "closed" : "open"}:${e.stories.indexOf(s) + 1}/${e.stories.length}`;
 
 export function storyCard(s: ReviewStory, e: ReviewEdition, base: string | null): Card {
   const t: Target = { kind: "story", target: s.id, version: s.version };
@@ -43,10 +45,13 @@ export function storyCard(s: ReviewStory, e: ReviewEdition, base: string | null)
   const build = (body: string): Card => {
     const text = `*Story ${pos} of ${e.stories.length} · ${SECTION_LABEL[s.section] ?? "Story"}*\n${body}`;
     const blocks: Block[] = [section(text)];
+    if (s.authors.length) blocks.push(note(`Posted by ${esc(s.authors.slice(0, 5).join(", "))}`));
     if (s.missing.length && s.status !== "approved") blocks.push(note(`:warning: Still missing: ${s.missing.map((m) => FIELD_LABEL[m] ?? "other detail").join(", ")}`));
     if (names.length && s.status !== "approved") blocks.push(note(`:warning: Not found in the original message, please check: ${esc(names.slice(0, 5).join(", "))}`));
     if (stale && s.status !== "approved") blocks.push(note(`:warning: "${esc(stale)}" will be out of date when this is read. Please write the real date.`));
     if (decided) blocks.push(note(`${decided} by ${who(s.decided_by)}${s.comment ? `: ${esc(s.comment.slice(0, 300))}` : ""}`));
+    if (!decided && s.rewrite === "done") blocks.push(note(`:arrows_counterclockwise: Rewritten after this request: ${esc((s.comment ?? "").slice(0, 300))}`));
+    if (s.rewrite === "stopped") blocks.push(note(":warning: This could not be rewritten automatically. Please edit it in the dashboard."));
     blocks.push(note(open));
     if (e.status !== "approved") {
       const all = [
@@ -86,6 +91,7 @@ export function reasonModal(t: Target, decision: Decision) {
   return {
     type: "modal", callback_id: `review_${decision}`, private_metadata: JSON.stringify(t),
     title: plain(decision === "rejected" ? "Reject story" : "Needs changes"), submit: plain("Send"), close: plain("Cancel"),
-    blocks: [{ type: "input", block_id: "reason", label: plain(decision === "rejected" ? "Why should it be left out?" : "What should change?"), element: { type: "plain_text_input", action_id: "text", multiline: true, min_length: 3, max_length: 500 } }],
+    blocks: [{ type: "input", block_id: "reason", label: plain(decision === "rejected" ? "Why should it be left out?" : "What should change?"),
+      ...(decision === "changes_requested" ? { hint: plain("The story is rewritten from your note. Include any missing facts, such as a name or a date.") } : {}), element: { type: "plain_text_input", action_id: "text", multiline: true, min_length: 3, max_length: 500 } }],
   };
 }

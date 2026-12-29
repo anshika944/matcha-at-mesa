@@ -2,16 +2,16 @@
  * READ-ONLY Slack Web API client for the digest channel.
  *
  * Safety properties (all enforced here and tested):
- *  - Only four read methods exist. There is no function that can post, edit, delete, react, invite or join.
+ *  - Only five read methods exist. There is no function that can post, edit, delete, react, invite or join.
  *  - Every reader is locked to ONE channel. createSlackReader only accepts the digest channel C0CN3CL9Y1Z;
- *    createSourceReader only ever reads #general_mesa_squad (direct collection, SLACK_COLLECT_ENABLED). Neither can write.
+ *    createSourceReader reads one channel an approver chose (default #general_mesa_squad). Neither can write.
  *  - The token is passed in by the caller and never logged, returned or placed in an error message.
  *  - No imports: usable from Next server code and from plain node scripts.
  */
 export const DIGEST_CHANNEL_ID = "C0CN3CL9Y1Z";
 const SOURCE_CHANNEL_ID = "C04RK5MMX18";
 
-const READ_METHODS = ["auth.test", "conversations.history", "conversations.replies", "conversations.info"] as const;
+const READ_METHODS = ["auth.test", "conversations.history", "conversations.replies", "conversations.info", "users.info"] as const;
 type ReadMethod = (typeof READ_METHODS)[number];
 
 export type SlackRawMessage = {
@@ -59,9 +59,12 @@ export type Page<T> = { items: T[]; complete: boolean; pages: number };
 
 export function createSlackReader(opts: ReaderOptions) {
   if ((opts.channelId ?? DIGEST_CHANNEL_ID) !== DIGEST_CHANNEL_ID) throw new Error("This reader is locked to the digest channel.");
-  return makeReader(opts, DIGEST_CHANNEL_ID);
+  return makeReader(opts, DIGEST_CHANNEL_ID).reader;
 }
-export function createSourceReader(opts: Omit<ReaderOptions, "channelId">) { return makeReader(opts, SOURCE_CHANNEL_ID); }
+export function createSourceReader(opts: Omit<ReaderOptions, "channelId"> & { channelId?: string }) {
+  const { reader, userName } = makeReader(opts, opts.channelId ?? SOURCE_CHANNEL_ID);
+  return { ...reader, userName };                               // only stories from the source channel need people's names
+}
 
 function makeReader(opts: ReaderOptions, channel: string) {
   if (!opts.token || !/^xox[bp]-/.test(opts.token)) throw new Error("A Slack bot token (xoxb-…) is required.");
@@ -128,7 +131,18 @@ function makeReader(opts: ReaderOptions, channel: string) {
     }
   }
 
-  return {
+  /** The person's name, or null when Slack does not know them. Needs the users:read scope; without it this throws. */
+  async function userName(id: string): Promise<string | null> {
+    try {
+      const u = ((await call("users.info", { user: id })).user ?? {}) as { real_name?: string; name?: string; profile?: { real_name?: string; display_name?: string } };
+      return u.profile?.real_name || u.real_name || u.profile?.display_name || u.name || null;
+    } catch (e) {
+      if (e instanceof SlackApiError && ["user_not_found", "user_not_visible"].includes(e.code)) return null;
+      throw e;
+    }
+  }
+
+  const reader = {
     channelId: channel,
     /** Verifies the token. Returns ids only (no token, no team secrets). */
     async authTest() {
@@ -148,5 +162,6 @@ function makeReader(opts: ReaderOptions, channel: string) {
       return paged("conversations.replies", { ts: threadTs });
     },
   };
+  return { reader, userName };
 }
 export type SlackReader = ReturnType<typeof createSlackReader>;
