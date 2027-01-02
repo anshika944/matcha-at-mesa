@@ -1,6 +1,6 @@
 # Monthly Operations Runbook
 
-Applies once the automation is approved. Until then the routine stays paused and nothing here is active.
+For the older routine digests. With direct collection and Slack buttons, use [how-to-run-the-newsletter.md](how-to-run-the-newsletter.md).
 
 | When (IST) | Step | Who |
 |---|---|---|
