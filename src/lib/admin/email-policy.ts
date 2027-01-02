@@ -3,8 +3,8 @@
  *
  * It never grants access: a person can use the dashboard only if they hold a Supabase Auth identity AND a row in
  * admin_users, which only the invitation script (run by the owner with the service key) creates.
- * M7: the same domain rule is now ALSO enforced on the server at sign-in, at the emailed-link callback and on the set-password
- * step (isAdminAccountEmail), as a second lock behind admin_users. It can only narrow access, never widen it.
+ * M7: the same domain rule is now ALSO enforced on the server when a link is asked for and at the
+ * emailed-link callback (isAdminAccountEmail), as a second lock behind admin_users. It can only narrow access, never widen it.
  */
 export const ALLOWED_ADMIN_EMAIL_DOMAINS: readonly string[] = ["mesaschool.co"];
 

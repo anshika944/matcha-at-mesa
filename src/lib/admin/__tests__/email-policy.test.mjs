@@ -52,7 +52,7 @@ test("the policy is used as a restriction only: authorisation code never imports
     assert.ok(/isAdminAccountEmail/.test(t), `${f} enforces the domain on the server (M7)`);
     assert.ok(!/checkAdminInviteEmail/.test(t), `${f} uses only the restricting helper`);
   }
-  assert.ok(/lookupAdmin/.test(readFileSync("src/app/admin/actions.ts", "utf8")), "sign-in still requires an admin_users row");
+  assert.ok(/lookupAdmin/.test(readFileSync("src/app/admin/auth/callback/route.ts", "utf8")), "sign-in still requires an admin_users row");
 });
 
 test("the domain string is defined only in the policy file (not hardcoded in scripts or src logic)", () => {

@@ -22,7 +22,8 @@ function verify(t) {
 }
 
 const db = await freshDb((process.env.LOCAL_BACKEND_MIGRATIONS ?? "m1,m2,p3a,p3b").split(","));
-const users = new Map();       // email -> { id, password }
+const users = new Map();       // email -> { id }
+const links = new Map();       // email -> the newest unused sign-in token (stands in for the mailbox)
 const refresh = new Map();     // refresh token -> user id
 let queue = Promise.resolve();
 const serial = (fn) => { const r = queue.then(fn, fn); queue = r.catch(() => {}); return r; };
@@ -177,22 +178,29 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, await serial(async () => (await db.query(sql, params ?? [])).rows));
     }
     if (url.pathname === "/__admin/user" && req.method === "POST") {
-      const { email, password, name, role, slack } = await readBody(req);
+      const { email, name, role, slack } = await readBody(req);
       return send(res, 200, await serial(async () => {
         const u = (await db.query("insert into auth.users (email) values ($1) returning id", [email])).rows[0].id;
-        users.set(email, { id: u, password });
+        users.set(email, { id: u });
         if (role === null) return { userId: u };
         const a = (await db.query("insert into public.admin_users (auth_user_id,name,email,role,slack_user_id) values ($1,$2,$3,$4,$5) returning id", [u, name, email, role, slack ?? null])).rows[0];
         return { userId: u, adminId: a.id };
       }));
     }
+    if (url.pathname === "/__admin/link") return send(res, 200, { token: links.get(url.searchParams.get("email")) ?? null });   // "read the mailbox"
+    if (url.pathname === "/auth/v1/otp" && req.method === "POST") {         // asks for a sign-in link; never creates an account
+      const b = await readBody(req), email = (b?.email ?? "").toLowerCase();
+      if (!users.has(email)) return send(res, 422, { code: 422, error_code: "otp_disabled", msg: "Signups not allowed for otp" });
+      links.set(email, "pkce_" + crypto.randomBytes(28).toString("hex"));
+      return send(res, 200, {});
+    }
+    if (url.pathname === "/auth/v1/verify" && req.method === "POST") {      // one use only
+      const b = await readBody(req), hit = [...links].find(([, t]) => t === b?.token_hash);
+      if (!hit || !["email", "magiclink"].includes(b.type)) return send(res, 403, { code: 403, error_code: "otp_expired", msg: "Email link is invalid or has expired" });
+      links.delete(hit[0]); return send(res, 200, session(users.get(hit[0]).id, hit[0]));
+    }
     if (url.pathname === "/auth/v1/token" && req.method === "POST") {
       const b = await readBody(req); const grant = url.searchParams.get("grant_type");
-      if (grant === "password") {
-        const u = users.get((b?.email ?? "").toLowerCase()) ?? users.get(b?.email);
-        if (!u || u.password !== b.password) return send(res, 400, { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" });
-        return send(res, 200, session(u.id, b.email));
-      }
       if (grant === "refresh_token") {
         const r = refresh.get(b?.refresh_token); if (!r) return send(res, 400, { code: 400, error_code: "refresh_token_not_found", msg: "Invalid Refresh Token" });
         refresh.delete(b.refresh_token); return send(res, 200, session(r.id, r.email));

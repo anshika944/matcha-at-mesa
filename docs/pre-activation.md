@@ -47,7 +47,7 @@ Rollback: before applying, take a Supabase backup/point-in-time marker; the migr
 | `AI_PROVIDER` | mock | `anthropic` only after you approve |
 | `ANTHROPIC_API_KEY`, `AI_MAX_CALLS_PER_RUN`, `AI_USD_PER_MTOK_INPUT/OUTPUT` | unset | only for real AI |
 | `CRON_SECRET` | unset | no scheduled endpoint exists; required before one is added |
-Admin authentication uses Supabase Auth (email + password, no public registration, `proxy.ts` guards `/admin`). Hosting must hold the same variables; never put secrets in `NEXT_PUBLIC_*` (the check script flags it).
+Admin authentication uses Supabase Auth (one-time links by email, no passwords, no public registration, `proxy.ts` guards `/admin`). Hosting must hold the same variables; never put secrets in `NEXT_PUBLIC_*` (the check script flags it).
 
 ## 4. Admin accounts (not created)
 Needed from you: official email address for **Nidhi (Slack U0B2DH0MZ2A)** and **Anshika (Slack U0C3CJ4NT52)**, their full names, and the role (`admin` can approve/publish; `editor` cannot). After migration 3a and your approval:
@@ -55,7 +55,7 @@ Needed from you: official email address for **Nidhi (Slack U0B2DH0MZ2A)** and **
 node scripts/create-admin.mjs --email <nidhi-email> --name "Nidhi <surname>" --role admin --slack U0B2DH0MZ2A
 node scripts/create-admin.mjs --email <anshika-email> --name "Anshika <surname>" --role admin --slack U0C3CJ4NT52
 ```
-No password is printed: each person receives an emailed set-password link (setup steps in section 12). The Slack ID on the admin row is what lets a dashboard approval count as an authorised approval; a Slack-thread decision works with or without an account.
+There are no passwords: each person signs in with a link sent to their email (section 12). The Slack ID on the admin row is what lets a dashboard approval count as an authorised approval; a Slack-thread decision works with or without an account.
 
 ## 5. AI readiness
 Verified by tests with mocks and an injected fake `fetch` — **the real Anthropic API has never been called.**
@@ -165,8 +165,11 @@ For each of 3a → 3b → 3c, in a new SQL Editor tab: (1) paste the whole migra
 ### Rollback (proven in PGlite only)
 `supabase/proposed/down_3a_3b_3c_rollback.sql` is tested by `rollback.test.mjs`: after applying 3a+3b+3c to a disposable database, running it restores columns, constraints, indexes, triggers, function bodies, policies and RLS flags to exactly the migration-1+2 state, and a December-like seed edition (edition, sections, stories) is byte-identical. The test found three real bugs in the first draft of the script (drop order, missing publish-gate body, original status list not restored); they are fixed. Limits: it **destroys** any digest, approval-invalidation and publish-event data created after 3a; it refuses (changes nothing) if Slack-only approvals, Slack-approved editions or `resolved` missing-content requests exist (a second test proves this). Never run on production without a fresh backup; behaviour on real Supabase is unproven.
 
-### Admin invitation workflow (no password is ever chosen or printed)
-`create-admin.mjs` creates the Auth user with an unrecoverable random password and the `admin_users` row, then emails a set-password link; `--dry-run` previews; `--resend` re-sends; it refuses while signup is enabled. The link lands on `/admin/auth/callback` (token exchange) then `/admin/set-password` (min 12 characters, session + admin row required). **One-time Supabase dashboard setup, needed before the first invite:** Authentication > Email Templates > "Reset Password": set the link to `{{ .SiteURL }}/admin/auth/callback?token_hash={{ .TokenHash }}&type=recovery`; Authentication > URL Configuration: set Site URL to the production URL and add `<site>/admin/auth/callback` to Redirect URLs. Supabase's built-in email sender only delivers to project team members and is heavily rate-limited, so configure a custom SMTP sender before inviting anyone outside the Supabase team. Status: TESTED LOCALLY only (password policy unit tests, typecheck, build; browser suite for the login paths). The email link round trip has NOT been exercised against real Supabase Auth. Inputs I need: Nidhi's and Anshika's official email addresses (Slack IDs `U0B2DH0MZ2A`, `U0C3CJ4NT52` are already known) and your approval to create the accounts.
+### Admin sign-in (a link by email, no passwords)
+`create-admin.mjs` creates the Auth user and the `admin_users` row and sends nothing. `--dry-run` previews. It refuses while public signup is enabled.
+The person enters their email on `/admin/login`, opens the emailed link and presses the button on `/admin/auth/callback`. Opening the link alone uses nothing up, so mail scanners cannot spend it.
+Only `@mesaschool.co` addresses with an `admin_users` row get in. Asking for a link never creates an account.
+Supabase settings this needs are in [staging-auth-and-headers-checklist.md](staging-auth-and-headers-checklist.md).
 
 ### Anthropic readiness (no API call made)
 Key: present in `.env.local` (not printed), read only in `src/lib/ai/newsletter-ai.ts` on the server, git-ignored by `.env*.local`, not referenced by any client component or `NEXT_PUBLIC_*` variable, never logged. `AI_PROVIDER=mock` stays the default. Proposed first real test (needs your approval and cap): `AI_PROVIDER=anthropic AI_MAX_CALLS_PER_RUN=3`, model `claude-sonnet-5-5`, via `npm run ingest:dry-run` on ONE genuine digest item (no database writes; privacy filter runs before any text leaves the machine). Upper bound: 3 calls x (about 2k input + 1.5k output max tokens) = about 6k input and 4.5k output tokens in total; the code hard-stops at the call budget and retries at most on 429/503/529. Dollar cost depends on the price you are billed; set `AI_USD_PER_MTOK_INPUT` / `AI_USD_PER_MTOK_OUTPUT` and the run reports an exact estimate. Suggested cap: USD 1.00 for this test.

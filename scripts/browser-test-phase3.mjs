@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { chromium } from "playwright-core";
 
 process.env.LOCAL_BACKEND_URL = "http://127.0.0.1:54398";
-const { PASSWORD, ACCOUNTS, query } = await import("./browser-seed.mjs");
+const { ACCOUNTS, query, signInByLink } = await import("./browser-seed.mjs");
 const BACKEND = "http://127.0.0.1:54398", SITE = "http://127.0.0.1:3101", SHOTS = "docs/screenshots/phase3";
 fs.mkdirSync(SHOTS, { recursive: true });
 import { createGuard } from "./lib/process-guard.mjs";
@@ -30,7 +30,7 @@ const NIDHI = "U0B2DH0MZ2A", CH = "C0CN3CL9Y1Z", SLUG = "march-2095";
 
 /** SAMPLE seed: one edition (year 2095), four stories each with a digest item, a request and one validated answer, and one proposal each. */
 async function seedSample() {
-  for (const [k, a] of Object.entries(ACCOUNTS)) await post("/__admin/user", { ...a, password: PASSWORD });
+  for (const [k, a] of Object.entries(ACCOUNTS)) await post("/__admin/user", a);
   await query("update public.automation_settings set environment='local' where id=1");
   const ed = await one("insert into public.newsletter_editions (title, slug, month, year, status) values ('[SAMPLE] March 2095','march-2095',3,2095,'draft_generated') returning id");
   const secs = Object.fromEntries((await query("select id, section_key from public.newsletter_sections where edition_id=$1", [ed.id])).map((r) => [r.section_key, r.id]));
@@ -79,10 +79,7 @@ try {
     await p.waitForFunction(() => { const t = document.body.innerText; return !t.includes("Loading…") && t.replace(/Matcha admin|Sign out|All editions/g, "").trim().length > 40; }, null, { timeout: 120000 }).catch(() => {});
     await p.waitForTimeout(400);
   };
-  const login = async (p, who) => {
-    await p.goto(SITE + "/admin/login"); await p.fill("input[name=email]", ACCOUNTS[who].email); await p.fill("input[name=password]", PASSWORD); await p.click("button[type=submit]");
-    await p.waitForFunction(() => !/Signing in/.test(document.body.innerText), null, { timeout: 60000 }).catch(() => {}); await p.waitForLoadState("networkidle");
-  };
+  const login = (p, who) => signInByLink(p, SITE, ACCOUNTS[who].email);
   const go = async (p, path) => {
     await p.goto(SITE + path, { timeout: 120000 }); await settle(p); const t = await p.locator("body").innerText();
     if (t.trim().length < 60) { fs.mkdirSync("tmp-debug", { recursive: true }); await p.screenshot({ path: "tmp-debug/" + path.replace(/\W+/g, "_") + ".png", fullPage: true }); console.log("DEBUG short page", path, JSON.stringify(t)); }

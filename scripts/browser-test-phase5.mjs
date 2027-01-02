@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { chromium } from "playwright-core";
 
 process.env.LOCAL_BACKEND_URL = "http://127.0.0.1:54397";
-const { PASSWORD, ACCOUNTS, query } = await import("./browser-seed.mjs");
+const { ACCOUNTS, query, signInByLink } = await import("./browser-seed.mjs");
 const BACKEND = "http://127.0.0.1:54397", SITE = "http://127.0.0.1:3102", SHOTS = "docs/screenshots/phase5";
 fs.mkdirSync(SHOTS, { recursive: true });
 import { createGuard } from "./lib/process-guard.mjs";
@@ -31,7 +31,7 @@ const STUDENT_TEXT = 'Priya Nair, a second year BBA student, built a recycling p
 const MENTOR_TEXT = 'Prof. Rao, a visiting mentor, said "mentoring changed how I work with the whole team" at the workshop.';
 
 async function seedSample() {
-  for (const a of Object.values(ACCOUNTS)) await post("/__admin/user", { ...a, password: PASSWORD });
+  for (const a of Object.values(ACCOUNTS)) await post("/__admin/user", a);
   await query("update public.automation_settings set environment='local' where id=1");
   const ed = await one("insert into public.newsletter_editions (title, slug, month, year, status) values ('[SAMPLE] March 2096','march-2096',3,2096,'draft_generated') returning id");
   const secs = Object.fromEntries((await query("select id, section_key from public.newsletter_sections where edition_id=$1", [ed.id])).map((r) => [r.section_key, r.id]));
@@ -67,10 +67,7 @@ try {
     await p.waitForFunction(() => { const t = document.body.innerText; return !t.includes("Loading…") && t.replace(/Matcha admin|Sign out|All editions/g, "").trim().length > 40; }, null, { timeout: 120000 }).catch(() => {});
     await p.waitForTimeout(400);
   };
-  const login = async (p, who) => {
-    await p.goto(SITE + "/admin/login"); await p.fill("input[name=email]", ACCOUNTS[who].email); await p.fill("input[name=password]", PASSWORD); await p.click("button[type=submit]");
-    await p.waitForFunction(() => !/Signing in/.test(document.body.innerText), null, { timeout: 60000 }).catch(() => {}); await p.waitForLoadState("networkidle");
-  };
+  const login = (p, who) => signInByLink(p, SITE, ACCOUNTS[who].email);
   const go = async (p, path) => { for (let i = 0; i < 3; i++) { await p.goto(SITE + path, { timeout: 120000 }); await settle(p); const t = await p.locator("body").innerText(); if (t.trim().length > 60 || i === 2) return t; await p.waitForTimeout(3000); } };
   const shot = (p, name) => p.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
   const base = `/admin/editions/${SLUG}`;
@@ -208,14 +205,16 @@ try {
   });
   await step("the emailed link only shows a confirmation page on GET, and a POST from elsewhere is refused", async () => {
     const anon = await newPage();
-    await anon.goto(SITE + "/admin/auth/callback?token_hash=abcdef123456&type=recovery"); await anon.waitForLoadState("networkidle");
+    await anon.goto(SITE + "/admin/auth/callback?token_hash=abcdef123456&type=email"); await anon.waitForLoadState("networkidle");
     ok(/\/admin\/auth\/callback/.test(anon.url()), "GET redirected away without showing the page: " + anon.url());
     ok((await anon.getByTestId("confirm-link-button").count()) === 1, "no Continue button");
-    await anon.goto(SITE + "/admin/auth/callback?token_hash=%22%3E%3Cscript%3E&type=recovery"); await anon.waitForLoadState("networkidle");
+    await anon.goto(SITE + "/admin/auth/callback?token_hash=%22%3E%3Cscript%3E&type=email"); await anon.waitForLoadState("networkidle");
     ok(/error=link/.test(anon.url()), "a malformed token is not offered a button: " + anon.url());
-    await anon.goto(SITE + "/admin/auth/callback?token_hash=abcdef123456&type=recovery");
+    await anon.goto(SITE + "/admin/auth/callback?token_hash=abcdef123456&type=recovery"); await anon.waitForLoadState("networkidle");
+    ok(/error=link/.test(anon.url()), "a password-reset link is still accepted: " + anon.url());
+    await anon.goto(SITE + "/admin/auth/callback?token_hash=abcdef123456&type=email");
     await anon.getByTestId("confirm-link-button").click(); await anon.waitForURL(/error=link/, { timeout: 60000 });
-    const forged = await anon.request.post(SITE + "/admin/auth/callback", { form: { token_hash: "abcdef123456", type: "recovery" }, headers: { origin: "https://evil.example.com" }, maxRedirects: 0 });
+    const forged = await anon.request.post(SITE + "/admin/auth/callback", { form: { token_hash: "abcdef123456", type: "email" }, headers: { origin: "https://evil.example.com" }, maxRedirects: 0 });
     ok(forged.status() === 403, "cross-site POST status " + forged.status());
   });
   const editor = await newPage();

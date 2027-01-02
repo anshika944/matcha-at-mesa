@@ -1,7 +1,7 @@
 /**
- * M7: app-level brake on password guessing. Pure and injectable so it can be unit tested.
- * Limits: 5 failed attempts per email and 20 per client address inside a 15 minute window; after that the key is locked until the
- * window passes. A success clears that email's count. State is per server instance (memory), so on serverless hosting it is a
+ * M7: app-level brake on sign-in requests, each of which can send an email. Pure and injectable so it can be unit tested.
+ * Limits: 5 requests per email and 20 per client address inside a 15 minute window; after that the key is locked until the
+ * window passes. State is per server instance (memory), so on serverless hosting it is a
  * second line behind Supabase Auth's own rate limits, which are the primary control and must be checked on the staging project.
  */
 export type ThrottleOptions = { windowMs?: number; maxPerEmail?: number; maxPerClient?: number; now?: () => number; maxKeys?: number };
@@ -28,7 +28,7 @@ export function createLoginThrottle(opts: ThrottleOptions = {}) {
   const norm = (s: string) => s.trim().toLowerCase().slice(0, 254);
 
   return {
-    /** Call BEFORE checking the password. */
+    /** Call BEFORE asking for a link. */
     check(email: string, client: string): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
       const a = live(emails, norm(email)), b = live(clients, client);
       const locked = [a && a.count >= maxEmail ? a : null, b && b.count >= maxClient ? b : null].filter(Boolean) as Entry[];
@@ -36,8 +36,7 @@ export function createLoginThrottle(opts: ThrottleOptions = {}) {
       const until = Math.max(...locked.map((e) => e.first + windowMs));
       return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((until - now()) / 1000)) };
     },
-    failure(email: string, client: string) { bump(emails, norm(email)); bump(clients, client); },
-    success(email: string) { emails.delete(norm(email)); },
+    record(email: string, client: string) { bump(emails, norm(email)); bump(clients, client); },
     size: () => ({ emails: emails.size, clients: clients.size }),
   };
 }

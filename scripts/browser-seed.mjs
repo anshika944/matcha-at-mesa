@@ -3,7 +3,6 @@ const BASE = process.env.LOCAL_BACKEND_URL ?? "http://127.0.0.1:54399";
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(BASE)) throw new Error("browser-seed only talks to the local test backend");
 const post = async (path, body) => { const r = await fetch(BASE + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const j = await r.json(); if (!r.ok) throw new Error(JSON.stringify(j)); return j; };
 const sql = (s, params = []) => post("/__admin/sql", { sql: s, params });
-export const PASSWORD = "Local-test-only-1";
 export const ACCOUNTS = {
   nidhi: { email: "nidhi@local.test", name: "Nidhi (local test)", role: "admin", slack: "U0B2DH0MZ2A" },
   anshika: { email: "anshika@local.test", name: "Anshika (local test)", role: "admin", slack: "U0C3CJ4NT52" },
@@ -12,7 +11,7 @@ export const ACCOUNTS = {
 };
 export async function seed() {
   const ids = {};
-  for (const [k, a] of Object.entries(ACCOUNTS)) ids[k] = await post("/__admin/user", { ...a, password: PASSWORD });
+  for (const [k, a] of Object.entries(ACCOUNTS)) ids[k] = await post("/__admin/user", a);
   const dec = (await sql("insert into public.newsletter_editions (title, slug, month, year, status) values ('December 2026 (local stand-in)','december-2026',12,2026,'draft') returning id"))[0];
   const decSec = (await sql("select id from public.newsletter_sections where edition_id=$1 and section_key='news'", [dec.id]))[0];
   await sql("insert into public.newsletter_stories (edition_id, section_id, story_type, headline, source_type, editorial_status, display_order) values ($1,$2,'news','LOCAL December seed story','seed','draft',1)", [dec.id, decSec.id]);
@@ -32,4 +31,17 @@ export async function seed() {
   return ids;
 }
 export const query = sql;
+/** The newest unused sign-in link for an address, as it would arrive by email. null = no email was sent. */
+export const mailedLink = async (site, email) => { const { token } = await (await fetch(`${BASE}/__admin/link?email=${encodeURIComponent(email)}`)).json(); return token && `${site}/admin/auth/callback?token_hash=${token}&type=email`; };
+/** Asks for a link on the sign-in page. */
+export async function askForLink(p, site, email) {
+  await p.goto(site + "/admin/login"); await p.fill("input[name=email]", email); await p.click("button[type=submit]");
+  await p.getByText("Check your email").waitFor({ timeout: 60000 });
+}
+/** The whole sign-in as a person does it: ask, open the emailed link, press the button. */
+export async function signInByLink(p, site, email) {
+  await askForLink(p, site, email);
+  await p.goto(await mailedLink(site, email)); await p.click("[data-testid=confirm-link-button]");
+  await p.waitForURL((u) => !/auth\/callback/.test(u.pathname), { timeout: 60000 }); await p.waitForLoadState("networkidle");
+}
 if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, "/")}`) console.log(JSON.stringify(await seed()));

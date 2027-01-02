@@ -3,55 +3,34 @@
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { z } from "zod";
-import { lookupAdmin } from "@/lib/admin/auth";
-import { checkNewPassword } from "@/lib/admin/password-policy";
 import { isAdminAccountEmail } from "@/lib/admin/email-policy";
 import { loginThrottle, clientKey } from "@/lib/admin/login-throttle";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
-const credentials = z.object({ email: z.string().trim().toLowerCase().email(), password: z.string().min(1).max(200) });
-export type LoginState = { error?: string } | undefined;
+const address = z.string().trim().toLowerCase().email().max(254);
+export type LoginState = { error?: string; sentTo?: string } | undefined;
 
-export async function signIn(_prev: LoginState, formData: FormData): Promise<LoginState> {
-  const parsed = credentials.safeParse({ email: formData.get("email"), password: formData.get("password") });
-  if (!parsed.success) return { error: "Enter a valid email and password." };
+/**
+ * Emails a one-time Supabase sign-in link. There are no passwords. The answer is the same whether or not the address has an account
+ * (no account probing); the real reason is logged as a code, without the address. The link itself is handled by /admin/auth/callback.
+ */
+export async function sendSignInLink(_prev: LoginState, formData: FormData): Promise<LoginState> {
+  const parsed = address.safeParse(formData.get("email"));
+  if (!parsed.success) return { error: "Enter a valid email address." };
+  const email = parsed.data, client = clientKey(await headers());
+  const gate = loginThrottle.check(email, client);
+  if (!gate.allowed) return { error: `Too many sign-in requests. Try again in ${Math.ceil(gate.retryAfterSeconds / 60)} minute(s).` };
+  loginThrottle.record(email, client);                                // every request counts: each one can send an email
+  if (!isAdminAccountEmail(email)) return { sentTo: email };          // M7: another domain is never passed on to Auth
 
-  const client = clientKey(await headers());
-  const gate = loginThrottle.check(parsed.data.email, client);
-  if (!gate.allowed) return { error: `Too many sign-in attempts. Try again in ${Math.ceil(gate.retryAfterSeconds / 60)} minute(s).` };
-  // M7: only addresses on the allowed domain may sign in. Same message as a wrong password: no account probing, and no call to Auth.
-  if (!isAdminAccountEmail(parsed.data.email)) { loginThrottle.failure(parsed.data.email, client); return { error: "Invalid email or password." }; }
-
+  const site = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/+$/, "");
   const sb = await createSupabaseServerClient();
-  const { error } = await sb.auth.signInWithPassword(parsed.data);
-  if (error) { loginThrottle.failure(parsed.data.email, client); return { error: "Invalid email or password." }; }   // same message for every failure
-  loginThrottle.success(parsed.data.email);
-
-  let profile: Awaited<ReturnType<typeof lookupAdmin>>;
-  try { profile = await lookupAdmin(sb); } catch { await sb.auth.signOut(); return { error: "Sign-in is temporarily unavailable. Please try again." }; }
-  if (!profile) {                                                    // valid Supabase account, but not an authorised admin
-    await sb.auth.signOut();
-    return { error: "This account is not authorised for the admin area." };
+  const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, ...(site ? { emailRedirectTo: `${site}/admin/auth/callback` } : {}) } });
+  if (error) {
+    console.error("sign-in link not sent:", error.code ?? error.name, error.status ?? "");
+    if (!error.status) return { error: "Sign-in is temporarily unavailable. Please try again." };   // Auth could not be reached at all
   }
-  redirect("/admin");
-}
-
-export type SetPasswordState = { error?: string } | undefined;
-
-/** Sets the password for the user signed in via the emailed link. Requires a session AND an admin_users row. */
-export async function setPassword(_prev: SetPasswordState, formData: FormData): Promise<SetPasswordState> {
-  const problem = checkNewPassword(formData.get("password"), formData.get("confirm"));
-  if (problem) return { error: problem };
-  const sb = await createSupabaseServerClient();
-  const { data: { user } } = await sb.auth.getUser();
-  if (!user) redirect("/admin/login?error=link");
-  if (!isAdminAccountEmail(user.email)) { await sb.auth.signOut(); redirect("/admin/login?error=forbidden"); }   // M7
-  let profile: Awaited<ReturnType<typeof lookupAdmin>>;
-  try { profile = await lookupAdmin(sb); } catch { return { error: "Could not verify admin access. Please try again." }; }
-  if (!profile) { await sb.auth.signOut(); redirect("/admin/login?error=forbidden"); }
-  const { error } = await sb.auth.updateUser({ password: String(formData.get("password")) });
-  if (error) return { error: "That password could not be saved. Try a longer or less common one." };
-  redirect("/admin");
+  return { sentTo: email };
 }
 
 export async function signOut() {

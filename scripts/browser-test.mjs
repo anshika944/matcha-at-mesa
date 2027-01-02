@@ -4,7 +4,7 @@
 // Safety: every Supabase/Slack/AI variable is overridden for the child processes; .env.local values are never used.
 import { spawn } from "node:child_process";
 import { chromium } from "playwright-core";
-import { seed, query, PASSWORD, ACCOUNTS } from "./browser-seed.mjs";
+import { seed, query, ACCOUNTS, askForLink, mailedLink, signInByLink } from "./browser-seed.mjs";
 
 const BACKEND = "http://127.0.0.1:54399", SITE = "http://127.0.0.1:3100";
 import { createGuard } from "./lib/process-guard.mjs";
@@ -45,15 +45,7 @@ try {
   };
   const settle = async (p) => { await p.waitForLoadState("networkidle"); await p.waitForFunction(() => { const t = document.body.innerText; return !t.includes("Loading…") && t.replace(/Matcha admin|Sign out|ADMIN/g, "").trim().length > 40; }, null, { timeout: 20000 }).catch(() => {}); };
   const body = async (p) => { await settle(p); return p.locator("body").innerText(); };
-  const login = async (p, who, password = PASSWORD) => {
-    await p.goto(SITE + "/admin/login");
-    await p.fill("input[name=email]", ACCOUNTS[who]?.email ?? who); await p.fill("input[name=password]", password);
-    await p.click("button[type=submit]");
-    // Wait for the sign-in to FINISH (the button says "Signing in…" until the server action returns and the page navigates), not just for the
-    // network to look idle: on a loaded machine that returned before the redirect and made the URL assertions race the navigation.
-    await p.waitForFunction(() => !/Signing in/.test(document.body.innerText), null, { timeout: 45000 }).catch(() => {});
-    await p.waitForLoadState("networkidle");
-  };
+  const login = (p, who) => signInByLink(p, SITE, ACCOUNTS[who]?.email ?? who);
   const ed = async (p, q = "") => { await p.goto(`${SITE}/admin/editions/january-2091${q}`); await settle(p); };
   const story = async (p, id) => { await p.goto(`${SITE}/admin/editions/january-2091/stories/${id}`); await settle(p); };
   const clickWait = async (p, locator) => {   // server actions: wait for the POST to finish, then for the client-side redirect to settle
@@ -73,11 +65,21 @@ try {
     await nidhi.goto(SITE + "/admin"); ok(/\/admin\/login/.test(nidhi.url()), "no redirect: " + nidhi.url());
     await nidhi.goto(SITE + `/admin/editions/january-2091`); ok(/\/admin\/login/.test(nidhi.url()), "edition page reachable without login");
   });
-  await step("wrong password shows an error and does not sign in", async () => {
-    await login(nidhi, "nidhi", "wrong-password"); ok(/\/admin\/login/.test(nidhi.url()), "left the login page"); await nidhi.getByText(/invalid email or password/i).waitFor({ timeout: 20000 }).catch(() => {}); ok(/invalid|incorrect|could not|failed/i.test(await body(nidhi)), "no error text: " + (await body(nidhi)).slice(0, 200));
+  await step("an address without an account gets the same answer as any other, and no link is sent", async () => {
+    await askForLink(nidhi, SITE, "nobody@local.test"); ok((await mailedLink(SITE, "nobody@local.test")) === null, "a link was sent");
+    ok(await nidhi.locator("input[type=password]").count() === 0, "there is still a password field");
+  });
+  await step("opening the link signs nobody in until the button is pressed; the link then works once", async () => {
+    const mail = ACCOUNTS.nidhi.email, a = await newPage(), b = await newPage();
+    await askForLink(a, SITE, mail); const link = await mailedLink(SITE, mail);
+    await a.goto(link); await a.goto(SITE + "/admin"); ok(/\/admin\/login/.test(a.url()), "only opening the link signed in");
+    await b.goto(link); await b.click("[data-testid=confirm-link-button]"); await b.waitForURL(/\/admin\/?$/, { timeout: 60000 });          // another browser: the link is not tied to one device
+    await a.goto(link); await a.click("[data-testid=confirm-link-button]"); await a.waitForURL(/login\?error=link/, { timeout: 60000 });
+    ok(/expired or was already used/.test(await body(a)), "no message for a used link");
+    await a.context().close(); await b.context().close();
   });
   await step("a valid Supabase user with no admin_users row is refused", async () => {
-    await post("/__admin/user", { email: "stranger@local.test", password: PASSWORD, name: "Stranger", role: null });
+    await post("/__admin/user", { email: "stranger@local.test", name: "Stranger", role: null });
     await login(nidhi, "stranger@local.test"); ok(/login/.test(nidhi.url()) && /forbidden|not authori|access/i.test(nidhi.url() + (await body(nidhi))), "stranger got in: " + nidhi.url());
   });
   await step("admin login works and lands on the editions list", async () => {

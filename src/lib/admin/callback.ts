@@ -3,7 +3,7 @@
  * and would burn the token before the person clicks. So GET only shows a confirmation page, and the token is exchanged by a POST from
  * that page. Pure helpers, no imports, unit tested.
  */
-import { isLinkType } from "./password-policy.ts";
+import { isLinkType } from "./link-types.ts";
 
 export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -22,8 +22,8 @@ export function confirmPageHtml(p: LinkParams): string {
     `<meta name="robots" content="noindex"><title>Confirm sign-in link</title>` +
     `<style>body{font:16px/1.5 system-ui,sans-serif;max-width:26rem;margin:15vh auto;padding:0 1rem;color:#1f2a24}` +
     `button{font:inherit;padding:.7rem 1.2rem;border:0;border-radius:.5rem;background:#3d5a45;color:#fff;cursor:pointer}</style></head><body>` +
-    `<main><h1 style="font-size:1.3rem">Continue to the Mesa Brief admin</h1>` +
-    `<p>Press the button to confirm this link and set your password. The link can be used once.</p>` +
+    `<main><h1 style="font-size:1.3rem">Sign in to the Matcha at Mesa admin</h1>` +
+    `<p>Press the button to sign in. The link works once.</p>` +
     `<form method="post" action="/admin/auth/callback" data-testid="confirm-link">${field("token_hash", p.tokenHash)}${field("type", p.type)}${field("code", p.code)}` +
     `<button type="submit" data-testid="confirm-link-button">Continue</button></form></main></body></html>`;
 }

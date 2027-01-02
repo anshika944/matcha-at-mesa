@@ -4,18 +4,18 @@ import fs from "node:fs";
 import { confirmPageHtml, sameOrigin, usableLink, escapeHtml } from "../callback.ts";
 
 test("L7: the confirmation page posts the token back and never contains a script", () => {
-  const html = confirmPageHtml({ tokenHash: "abcdef123456", type: "recovery" });
+  const html = confirmPageHtml({ tokenHash: "abcdef123456", type: "email" });
   assert.match(html, /<form method="post" action="\/admin\/auth\/callback"/);
   assert.match(html, /name="token_hash" value="abcdef123456"/);
-  assert.match(html, /name="type" value="recovery"/);
+  assert.match(html, /name="type" value="email"/);
   assert.ok(!/<script/i.test(html));
 });
 
 test("L7: malformed or unexpected link values are refused, and values are HTML-escaped", () => {
-  assert.equal(usableLink({ tokenHash: "abcdef123456", type: "recovery" }), true);
-  assert.equal(usableLink({ tokenHash: "abcdef123456", type: "magiclink" }), false);
-  assert.equal(usableLink({ tokenHash: "x", type: "recovery" }), false);
-  assert.equal(usableLink({ tokenHash: "\"><script>alert(1)</script>", type: "recovery" }), false);
+  assert.equal(usableLink({ tokenHash: "abcdef123456", type: "email" }), true);
+  assert.equal(usableLink({ tokenHash: "abcdef123456", type: "recovery" }), false);
+  assert.equal(usableLink({ tokenHash: "x", type: "email" }), false);
+  assert.equal(usableLink({ tokenHash: "\"><script>alert(1)</script>", type: "email" }), false);
   assert.equal(usableLink({ code: "abcdef123456" }), true);
   assert.equal(usableLink({}), false);
   assert.equal(escapeHtml(`"><&'`), "&quot;&gt;&lt;&amp;&#39;");
@@ -39,5 +39,6 @@ test("L7: the route's GET handler never exchanges the token; only POST does", ()
   const get = src.slice(src.indexOf("export async function GET"), src.indexOf("export async function POST"));
   assert.ok(!/verifyOtp|exchangeCodeForSession|createSupabaseServerClient/.test(get), "GET must not touch the token or Auth");
   const post = src.slice(src.indexOf("export async function POST"));
-  assert.ok(/verifyOtp/.test(post) && /sameOrigin/.test(post) && /isAdminAccountEmail/.test(post));
+  assert.ok(/verifyOtp/.test(post) && /sameOrigin/.test(post) && /isAdminAccountEmail/.test(post) && /lookupAdmin/.test(post));
+  assert.ok(!/"no-referrer" }/.test(src), "with no-referrer a browser may send Origin: null, and the button would be refused");
 });

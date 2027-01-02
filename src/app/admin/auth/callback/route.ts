@@ -1,15 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { isLinkType } from "@/lib/admin/password-policy";
+import { lookupAdmin } from "@/lib/admin/auth";
+import { isLinkType } from "@/lib/admin/link-types";
 import { confirmPageHtml, sameOrigin, usableLink } from "@/lib/admin/callback";
 import { isAdminAccountEmail } from "@/lib/admin/email-policy";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 /**
- * Landing point for the emailed invitation / password-reset link. Supabase's email template must point here:
- *   {{ .SiteURL }}/admin/auth/callback?token_hash={{ .TokenHash }}&type=recovery
+ * Landing point for the emailed sign-in link. Supabase's "Magic Link" email template should point here:
+ *   {{ .SiteURL }}/admin/auth/callback?token_hash={{ .TokenHash }}&type=email
+ * The default template also works (it arrives with ?code=), but only in the browser that asked for the link.
  * L7: GET only shows a "Continue" page and never touches the token (mail scanners and link previews fetch with GET and would use
  * the one-time token up). The token is exchanged when the person presses the button, which POSTs back here.
- * M7: after the exchange the account's email must be on the allowed domain, otherwise the session is dropped.
+ * M7: after the exchange the account's email must be on the allowed domain AND have an admin_users row, otherwise the session is dropped.
  * Open redirects are impossible: the destination is fixed. Nothing is logged.
  */
 const login = (origin: string, q: string) => NextResponse.redirect(new URL(`/admin/login?error=${q}`, origin), 303);
@@ -19,7 +21,9 @@ const originOf = (request: NextRequest) => {
   const proto = (request.headers.get("x-forwarded-proto") ?? request.nextUrl.protocol.replace(":", "")).split(",")[0].trim();
   return host && /^[A-Za-z0-9.:-]+$/.test(host) && /^https?$/.test(proto) ? `${proto}://${host}` : request.nextUrl.origin;
 };
-const noStore = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
+// "same-origin", not "no-referrer": with no-referrer a browser may send "Origin: null" on the button's POST, which sameOrigin() refuses.
+// The address (which holds the token) still never reaches another site.
+const noStore = { "Cache-Control": "no-store", "Referrer-Policy": "same-origin" };
 
 export async function GET(request: NextRequest) {
   const p = request.nextUrl.searchParams;
@@ -43,7 +47,7 @@ export async function POST(request: NextRequest) {
     else return login(origin, "link");
     if (error) return login(origin, "link");
     const { data: { user } } = await sb.auth.getUser();
-    if (!user || !isAdminAccountEmail(user.email)) { await sb.auth.signOut(); return login(origin, "forbidden"); }
+    if (!user || !isAdminAccountEmail(user.email) || !(await lookupAdmin(sb))) { await sb.auth.signOut(); return login(origin, "forbidden"); }
   } catch { return login(origin, "link"); }
-  return NextResponse.redirect(new URL("/admin/set-password", origin), 303);
+  return NextResponse.redirect(new URL("/admin", origin), 303);
 }

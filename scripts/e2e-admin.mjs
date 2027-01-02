@@ -1,5 +1,7 @@
 // End-to-end admin auth test in headless Chrome against http://localhost:3000. Temporary users are removed at the end.
 //   node scripts/e2e-admin.mjs     (dev server must be running)
+// RETIRED: it signs in with a password, which the app no longer has. The same checks run locally in scripts/browser-test.mjs.
+console.error("Retired: sign-in is by emailed link now. Use: npm run test:browser"); process.exit(1);
 import { createClient } from "@supabase/supabase-js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
